@@ -8,7 +8,7 @@ import torch
 from .link_network import SpectralLinkPredictor, train_link, link_outputs
 from .link_calibration import candidate, fit_alpha, mix, metrics
 from .link_data import hard_test_pairs, load_reddit
-from .residual import Moments, fit_residual, correction, symmetric
+from .legacy_residual_v1 import Moments, fit_residual, correction, symmetric
 from .pipeline import audit_partition, emit, write_json
 
 

@@ -11,12 +11,12 @@ from .tuning import tune
 
 
 def main():
-    parser = argparse.ArgumentParser(description='CIST full graph-conditioned residual pipeline')
+    parser = argparse.ArgumentParser(description='CIST full function-space multimodal graph pipeline')
     parser.add_argument('stage', choices=('prepare', 'tune', 'evaluate', 'summarize', 'predict'))
     parser.add_argument('--dataset', choices=('Movies', 'Arts', 'Reddit-S', 'Reddit-M'))
     parser.add_argument('--data-root', default='data')
     parser.add_argument('--cache-root', default='cache/bernstein-v1')
-    parser.add_argument('--output-root', default='results/graph_joint_v1')
+    parser.add_argument('--output-root', default='results/function_space_v2')
     parser.add_argument('--search-config', default='configs/search.json')
     parser.add_argument('--tuning-file')
     parser.add_argument('--run-dir')
@@ -69,6 +69,8 @@ def main():
             raise ValueError('Frozen evaluation splits are 61,62,63')
         selected_path = Path(args.tuning_file) if args.tuning_file else root / 'tuning' / args.dataset / 'selected.json'
         selected = json.loads(selected_path.read_text())
+        if selected.get('model_version') != 'CIST-function-space-v2':
+            raise ValueError('v2 evaluation requires a frozen v2 tuning record')
         if selected['dataset'] != args.dataset or selected['metadata']['sha256'] != problem[3]['sha256']:
             raise ValueError('Frozen tuning does not match this dataset')
         network = NetworkConfig(**selected['selected']['network'])

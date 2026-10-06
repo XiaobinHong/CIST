@@ -3,11 +3,11 @@ from pathlib import Path
 import json
 import numpy as np
 import torch
-from cist.config import NetworkConfig, ResidualConfig
+from cist.legacy_config_v1 import NetworkConfig, ResidualConfig
 from cist.link_calibration import metrics
 from cist.link_data import load_link
 from cist.link_pipeline import evaluate_run
-from cist.residual import solve_spd
+from cist.legacy_residual_v1 import solve_spd
 
 
 torch.set_num_threads(4)

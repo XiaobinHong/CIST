@@ -1,95 +1,72 @@
-# CIST 数学定义与代码对应
+# CIST function-space formulation
 
-任务是图文均可用的转导多模态节点分类。方向 `s -> m` 中，m 是当前参照预测分支，
-s 是提供辅助特征的模态；两个方向都拟合，没有固定的“源数据域”和“目标数据域”。
+Version: `CIST-function-space-v2`. The canonical manuscript method is `manuscript/cvpr2026/method_graph.tex`; proofs are in `appendix_unified_theory.tex`.
 
-## 图与可学习表示
+## Task and graph representation
 
-图边去重、对称化并加单位自环。令 P=D^{-1/2} A D^{-1/2}，L=I-P。
-三个窗口为 F0=(I-L/2)^2、F1=2(L/2)(I-L/2)、F2=(L/2)^2。
-`data.spectral_windows` 用两次稀疏乘法计算它们，窗口之和为 I。
-低频包含邻域聚合，高频包含节点与邻域的对比，MLP 读取三个频带的连接表示。
+The same undirected graph and complete text/image features are available at prediction time. Labels are separated into training, validation, and test nodes. A modality is a reference only within one correction branch; CIST uses both directions.
 
-每个模态只学习一个线性 W_m：B_m=[F0 X_m W_m | F1 X_m W_m | F2 X_m W_m]。
-线性图滤波与节点共享投影可交换，因此先缓存 F_b X_m，再学习 W_m 与直接计算
-F_b X_m W_m 等价。投影宽度 d=256，连接宽度为 3d=768。
-代码中的 LayerNorm 仅作用于分类头输入；残差拟合读取未经 LayerNorm 的连接表示。
+Let L=I−D^(−1/2)AD^(−1/2), with deduplicated symmetric adjacency and self-loops. For each modality:
 
-## 唯一的联合残差目标
-
-对参照分支取 T=B_m、S=B_s，允许残差拟合节点集合为 I，其掩码为 M。
-R 在 I 上为 onehot(y)-p_m，其余位置为零。联合修正 Z=TB+SA 最小化
-
-```text
-J(B,A) = ||M^(1/2)(R-TB-SA)||_F^2 / (2|I|)
-         + beta tr((TB+SA)^T L (TB+SA)) / (2N)
-         + eta ||B||_F^2/2 + mu ||A||_F^2/2,
-beta >= 0, eta > 0, mu > 0.
+```
+F0 = (I−L/2)^2
+F1 = 2(L/2)(I−L/2)
+F2 = (L/2)^2
+Hm = concatenate(F0 Xm Wm, F1 Xm Wm, F2 Xm Wm)
+p_m = softmax(MLP(LayerNorm(Hm)))
 ```
 
-`pipeline.fit_branches` 只保存允许位置的交叉矩和全图无标签 Gram。
-所有线性代数使用 float64，`residual.fit_residual` 中的步骤为
+Wm is learned with the predictor and shared across bands. Width=256 and hidden=512 in the full experiments. The residual model reads the raw Hm. The windows sum to identity but are overlapping, nonorthogonal operators. Their energy is between 3/8 and 1 times the input energy. Frequency means variation across graph nodes.
 
-```text
-Q       = M/|I| + beta L/N
-C_T     = T^T Q T + eta I
-K_T     = T^T M R / |I|,  K_S = S^T M R / |I|
-B0      = solve(C_T, K_T)
-D       = solve(C_T, T^T Q S)
-E       = S - T D
-Gamma_c = S^T Q S + mu I - S^T Q T D
-        = E^T Q E + eta D^T D + mu I
-K_c     = K_S - S^T Q T B0
-A_star  = solve(Gamma_c, K_c)
-B_star  = B0 - D A_star
-Z_star  = T B_star + S A_star = T B0 + E A_star.
+## Conditional function value
+
+For a residual-fitting set I (n nodes), mask M and reference prediction p_m, define R=Y−p_m on I and zero elsewhere. Let T=Hm, S=Hs and Z be an N×C correction in col[T,S]. Fit
+
+```
+J(Z) = ||M^(1/2)(R−Z)||²/(2n)
+     + beta tr(Zᵀ L Z)/(2N) + ridge ||Z||²/(2N)
+Q = M/n + (beta L + ridge I)/N
 ```
 
-实现不显式求逆，也不把对 E 的普通岭回归当成联合模型。
-每次求解检查正规方程相对误差。单位类向量乘系数的结果为零；数值上再中心化。
-参考修正 TB0 与辅助修正 EA_star 共同形成最终修正。
+`ridge` is λ>0. This is a penalty on Z, not on its feature coefficients. The unique joint function Z_joint and reference-only function Z_ref yield innovation Z_innov=Z_joint−Z_ref. Projection uses the same Q geometry. In exact arithmetic,
 
-## 频率价值与保证边界
+```
+Pi_T^Q = T (Tᵀ Q T)^† Tᵀ Q
+E = (I−Pi_T^Q) S
+Gamma = Eᵀ Q E
+A = Gamma^† Eᵀ M R/n
+Z_joint = Z_ref + E A
+J(Z_ref)−J(Z_joint) = ||Z_innov||_Q²/2 >= 0
+```
 
-辅助特征相对最佳参照修正的拟合目标增益为
-`0.5 tr(K_c^T Gamma_c^(-1) K_c)`。
-每个源频带的值为保持表示、图几何和超参数不变时，删除该源块并重新求解后的
-最小目标增加。代码保存三个 `source_band_conditional_gains`。
-跨频带协方差保留于完整 Gamma_c，三个值不能相加后当成总增益。
-它们是正则化线性拟合中的条件价值，不是 Bayes 信息增益，也不是测试精度保证。
+The correction functions, rather than arbitrary coefficients, are unique. Duplicating coordinates or an invertible coordinate change preserves their exact spaces and objective values. All off-diagonal frequency blocks are retained. Residualization can mix graph-frequency responses; a conditional innovation provided by one band is not claimed to remain supported only in that band.
 
-## 最终概率与监督隔离
+## Numerical solve
 
-两个内半交换基础网络与残差拟合集，两个参照模态合计四分支。
-基础概率 p0 和修正 Z 分别平均，然后 q=Proj_simplex(p0+Z)。
-输出 `p=(1-a)p0+a q`，仅拟合一个 a，范围为 [0,1-rho_min]。
-三外折生成每个训练节点的候选，外折标签不进入其基础网络和残差拟合。
-基础网络使用独立验证标签早停，这些验证标签不用于梯度或解析残差拟合。
-外折概率固定后，优化其最终混合的 Brier 或 NLL。a=0 可行，所以同一经验损失不会增加。
-最终四分支在全训练标签的两半上重拟合；候选随之改变，理论不给最终测试保证。
+`residual.py` computes full-label-free feature covariance HᵀH/N for H=[Ht,Hi] in float64. Its retained eigenspace defines B with (HB)ᵀ(HB)/N=I. The restricted SPD system is
 
-## 模型选择和保存
+```
+[Bᵀ(fit_gram + beta graph_gram)B + ridge I] a = Bᵀ cross
+coefficient = B a
+```
 
-六种基础网络配置覆盖 CE/Brier、dropout 与学习率。
-先按四分支基础概率的验证 accuracy 筛出前两种，再分别生成完整三外折候选。
-每种搜索 4×3×3=36 种图/系数正则配置，以及两种校准损失、两种 rho_min，
-合计每数据集 288 个完整模型验证候选。测试节点从不参与排序。
-该分阶段搜索是有限预算调参，不宣称找到全搜索空间的全局最佳配置。
+The covariance cutoff is `rank_rtol * largest_eigenvalue` (default1e−10). This only resolves numerical rank in the residual solver. It does not preprocess the backbone with PCA or reduce its learned features. Both reference directions are projected into the common retained joint span before their own rank revelation, preserving nesting of the numerical spaces. A projected reference function can consequently have small auxiliary coordinates after truncation. Discarded covariance trace, ranks, original and restricted normal-equation errors, Q-orthogonality and gain identity errors are recorded. Exact coordinate invariance is a property of the mathematical formulation; arbitrary ill-conditioned transformations need not preserve a finite numerical cutoff.
 
-一次正式运行保存 16 个基础网络及对应解析系数，所有拟合节点 ID、校准候选、
-训练历史、验证/测试预测和输入/源码指纹。`predict` 从最终四分支恢复完整预测，
-`summarize` 从预测重算指标并审计保存的标签划分。
+The eig geometry is cached for residual tuning and shared by both directions. No coefficient penalty or diagonal jitter is inserted. Sparse L multiplies features; no N×N dense eigendecomposition is needed.
 
-## 链接预测扩展
+## Probability combination and label partitions
 
-链接任务中的正样本是无向边，留出验证/测试边后才构造训练图上的拉普拉斯矩阵及谱窗口。
-对频带节点表示 `h_b(u), h_b(v)`，边表征连接三频带的
-`[|h_b(u)-h_b(v)|, h_b(u) ⊙ h_b(v)]`；每个模态有自己的二分类头。
-节点共享线性映射仍可与线性谱滤波交换。两个模态的边表征分别是残差拟合中的
-参照特征 `T` 与辅助特征 `S`，回归目标为 `y-p_m`，输出截断到 `[0,1]`。
-由于没有另行定义边上的拉普拉斯算子，链接扩展令 `beta=0`。
-其正定 Schur 解与条件目标增益仍适用，但不声称有显式边残差图平滑。
+Each inner fit trains text/image predictors on one half and residual models on the other, then swaps the halves. For direction m, average its two p_m+Z_m functions and project the result onto the probability simplex to get q_m. Average the four original p_m predictions to get p0.
 
-为防止传播泄漏，验证和测试正边均不在谱图中；负边从原始完整图的补集采样。
-验证标签仅用于网络早停及配置选择；三外折的校准边不进入对应候选的梯度和解析残差拟合。
-额外的端点度数匹配负边测试不参加训练或选择，不应与均匀负采样主测试混为一个指标。
+```
+p = (1−w_t−w_i)p0 + w_t q_t + w_i q_i
+w_t,w_i >= 0; w_t+w_i <= 1−rho
+```
+
+Three outer folds produce probabilities for training nodes without using their labels for the corresponding backbone or residual fit. Joint Brier combination uses the full 2×2 Gram of q_m−p0 and enumerates the triangle interior/edges. NLL uses constrained convex optimization with vertex/edge comparisons. The empirical no-increase comparison is for fixed OOF candidates and the selected calibration loss. It is not a guarantee for held-out accuracy, log loss under a Brier fit, or final refits.
+
+Validation nodes govern backbone early stopping and complete-model selection. Test labels only evaluate frozen configurations. The graph and full node features enter transductive filters and function penalties. A final two-half fit creates four predictors, in addition to the twelve predictors for outer folds, for16 networks total. Saved inference reuses these states, analytic coefficients, and fitted weights.
+
+## Scope
+
+The method is supervised multimodal node classification with complete inputs. This round evaluates Movies, Arts and Reddit-S without module ablations. Previous link experiments and historical node estimators retain their version identities.

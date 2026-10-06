@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cist"
-version = "1.0.0"
-description = "Joint graph-conditioned multimodal residual correction"
+version = "2.0.0"
+description = "Conditional innovation in spectral multimodal graphs"
 requires-python = ">=3.10"
 dependencies = ["torch>=2.4", "numpy>=1.26", "scipy>=1.11", "scikit-learn>=1.3"]
 

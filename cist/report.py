@@ -10,9 +10,12 @@ from .pipeline import write_json, emit
 
 def summarize(output_root):
     root = Path(output_root)
-    rows, grouped, audits = [], defaultdict(list), []
+    rows, grouped, audits, metadata = [], defaultdict(list), [], {}
     for path in sorted((root / 'runs').glob('*/*/metrics.json')):
         record = json.loads(path.read_text())
+        if record.get('model_version') != 'CIST-function-space-v2':
+            raise ValueError(f'v2 report cannot merge a historical model run: {path}')
+        metadata[record['dataset']] = record
         run = path.parent
         predictions = np.load(run / 'test_predictions.npz')
         checked = metrics(predictions['probabilities'], predictions['labels'])
@@ -50,7 +53,8 @@ def summarize(output_root):
         if cal['calibrated_loss'] > cal['anchor_loss'] + 1e-10:
             raise ValueError('Empirical calibration audit failed')
         row = {'dataset': record['dataset'], 'split': record['split_seed'], 'seed': record['seed'],
-               **record['test'], 'alpha': record['alpha'], 'seconds': record['fit_seconds'],
+               **record['test'], 'weight_text': record['weights'][0],
+               'weight_image': record['weights'][1], 'seconds': record['fit_seconds'],
                **{f'anchor_{k}': v for k, v in record['anchor_test'].items()},
                **{f'gain_{k}': record['test'][k] - record['anchor_test'][k] for k in checked}}
         rows.append(row)
@@ -82,7 +86,9 @@ def summarize(output_root):
                           for metric in next(iter(split_means.values()))}
         complete = {(r['split'], r['seed']) for r in values} == {(s, t) for s in (61, 62, 63) for t in (11, 22, 33)}
         summary[dataset] = {'runs': len(values), 'complete_3x3': complete, 'split_means': split_means,
-                            'metrics': metric_summary, 'mean_alpha': float(np.mean([r['alpha'] for r in values])),
+                            'metrics': metric_summary,
+                            'mean_weights': [float(np.mean([r[key] for r in values]))
+                                             for key in ('weight_text', 'weight_image')],
                             'mean_fit_seconds': float(np.mean([r['seconds'] for r in values])),
                             'accuracy_gain_pp': 100 * (metric_summary['accuracy']['mean'] - metric_summary['anchor_accuracy']['mean']),
                             'brier_reduction': metric_summary['anchor_brier']['mean'] - metric_summary['brier']['mean'],
@@ -91,17 +97,12 @@ def summarize(output_root):
                             'brier_wins_over_anchor': sum(r['gain_brier'] < 0 for r in values)}
     write_json(root / 'summary.json', summary)
     write_json(root / 'audit.json', audits)
-    reddit = set(summary) <= {'Reddit-S', 'Reddit-M'}
-    title = 'MAGB Reddit-S 与 Reddit-M' if reddit else 'Movies 与 Arts'
-    dataset_description = (
-        'Reddit-S：15,894 个节点、141,540 条去重无向边、20 类。'
-        'Reddit-M：99,638 个节点、291,797 条去重无向边、50 类。'
-        '文本特征为 MAGB RoBERTa，图像特征为 CLIP ViT-L，均为 768 维。'
-        if reddit else
-        'Movies：16,672 个节点、80,401 条去重无向边、20 类。'
-        'Arts：28,195 个节点、197,428 条去重无向边、7 类。'
-        '两种模态均使用 Graph-MLLM 导出的 768 维 CLIP 特征，不混用此前的 Llama 特征。')
-    text = [f'# CIST 新版联合图残差模型：{title}', '',
+    title = '、'.join(summary)
+    dataset_description = '\n\n'.join(
+        f"{dataset}：{record['nodes']:,} 个节点、{record['edges']:,} 条去重无向边、"
+        f"{record['classes']} 类；{record['feature_family']}，输入维度 {record['input_dim']}。"
+        for dataset,record in metadata.items())
+    text = [f'# CIST function-space v2：{title}', '',
             '以下结果均由新版 CIST 的保存预测重新计算。均值与样本标准差以三个划分的种子均值为单位；'
             '每个划分运行 seeds 11、22、33。历史版本的结果未纳入本报告。', '',
             '| 数据集 | 次数 | Accuracy (%) | Macro-F1 (%) | Brier ↓ | NLL ↓ |',
@@ -125,7 +126,8 @@ def summarize(output_root):
         text += [f'### {dataset}', '',
                  f"网络：`{json.dumps(selected['network'], ensure_ascii=False)}`。", '',
                  f"残差与校准：`{json.dumps(selected['residual'], ensure_ascii=False)}`。", '',
-                 f"平均校准系数 a={value['mean_alpha']:.4f}；每次完整训练平均 {value['mean_fit_seconds']:.1f} 秒。"
+                 f"平均方向校准权重 (text,image)=({value['mean_weights'][0]:.4f},{value['mean_weights'][1]:.4f})；"
+                 f"每次完整训练平均 {value['mean_fit_seconds']:.1f} 秒。"
                  f"相对同一组分支的基础概率平均，accuracy 变化 {value['accuracy_gain_pp']:+.3f} 个百分点，"
                  f"Brier 减少 {value['brier_reduction']:+.6f}。"
                  f"NLL 变化 {value['nll_change']:+.6f}（负值表示改善）。"
@@ -138,7 +140,7 @@ def summarize(output_root):
              '解析理论保证的是正则化拟合目标下降，以及固定折外候选的校准经验损失不增；'
              '重训后的测试性能由真实结果判断。', '',
              '## 可复核产物', '',
-             '- `all_runs.csv`：18 次逐次结果与基础概率诊断。',
+             '- `all_runs.csv`：逐次结果与基础概率诊断。',
              '- `summary.json`：逐划分和跨划分汇总。',
              '- `audit.json`：预测文件哈希、指标重算、外折标签隔离和数值误差。',
              '- `runs/*/*/`：划分、16 个网络检查点、解析系数、折外与验证/测试预测、训练历史。',

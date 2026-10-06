@@ -7,6 +7,7 @@ import torch
 from cist.config import NetworkConfig, ResidualConfig
 from cist.data import normalized_laplacian, spectral_windows, split_nodes
 from cist.pipeline import evaluate_run
+from cist.inference import predict_from_checkpoints
 
 
 class EndToEndTest(unittest.TestCase):
@@ -36,6 +37,10 @@ class EndToEndTest(unittest.TestCase):
                         self.assertEqual(np.intersect1d(ids, fit['residual']).size, 0)
             saved = np.load(root / 'test_predictions.npz')
             np.testing.assert_allclose(saved['probabilities'].sum(1), 1, atol=1e-7)
+            self.assertEqual(saved['proposed'].shape,(2,len(split['test']),classes))
+            reloaded=predict_from_checkpoints(root,bands,12,classes,'cpu')
+            np.testing.assert_allclose(reloaded[split['test']],saved['probabilities'],atol=1e-12,rtol=1e-12)
+            self.assertEqual(result['model_version'],'CIST-function-space-v2')
             self.assertLessEqual(result['calibration']['calibrated_loss'],
                                  result['calibration']['anchor_loss'] + 1e-12)
 

@@ -4,7 +4,7 @@ from itertools import product
 from pathlib import Path
 import time
 import numpy as np
-from .config import NetworkConfig, ResidualConfig
+from .legacy_config_v1 import NetworkConfig, ResidualConfig
 from .link_calibration import fit_alpha, metrics, mix
 from .link_pipeline import (components, fit_branches, fit_outer, oof_components,
                             solutions)

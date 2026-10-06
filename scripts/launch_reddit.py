@@ -12,7 +12,8 @@ parser.add_argument('gpu', type=int)
 args = parser.parse_args()
 root = Path('/data/CIST')
 script = f'scripts/run_reddit_{args.task}.sh'
-log = root / 'logs' / f'{args.dataset}_{args.task}_v1.log'
+version = 'function_space_v2' if args.task == 'node' else 'link_joint_v1'
+log = root / 'logs' / f'{args.dataset}_{version}.log'
 environment = dict(os.environ, CUBLAS_WORKSPACE_CONFIG=':4096:8')
 with log.open('a') as stream:
     process = subprocess.Popen(['bash', script, args.dataset, str(args.gpu)], cwd=root,

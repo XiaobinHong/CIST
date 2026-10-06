@@ -2,14 +2,50 @@
   "selection_metric": "accuracy",
   "shortlist": 2,
   "network_candidates": [
-    {"loss": "cross_entropy", "dropout": 0.2},
-    {"loss": "cross_entropy", "dropout": 0.4},
-    {"loss": "brier", "dropout": 0.2},
-    {"loss": "brier", "dropout": 0.4}
+    {
+      "loss": "cross_entropy",
+      "dropout": 0.2
+    },
+    {
+      "loss": "cross_entropy",
+      "dropout": 0.4
+    },
+    {
+      "loss": "cross_entropy",
+      "dropout": 0.6
+    },
+    {
+      "loss": "cross_entropy",
+      "dropout": 0.4,
+      "lr": 0.0005
+    },
+    {
+      "loss": "brier",
+      "dropout": 0.2
+    },
+    {
+      "loss": "brier",
+      "dropout": 0.4
+    }
   ],
-  "beta": [0.0, 0.1, 1.0],
-  "eta": [0.005, 0.05, 0.5],
-  "mu": [0.005, 0.05, 0.5],
-  "calibration_loss": ["brier", "nll"],
-  "rho_min": [0.03, 0.1]
+  "beta": [
+    0.0,
+    0.1,
+    1.0
+  ],
+  "calibration_loss": [
+    "brier",
+    "nll"
+  ],
+  "rho_min": [
+    0.03,
+    0.1
+  ],
+  "ridge": [
+    0.0001,
+    0.001,
+    0.01,
+    0.1,
+    1.0
+  ]
 }

@@ -25,14 +25,16 @@ class NetworkConfig:
 @dataclass(frozen=True)
 class ResidualConfig:
     beta: float = 0.0
-    eta: float = 0.05
-    mu: float = 0.05
+    ridge: float = 0.01
     calibration_loss: str = 'brier'
     rho_min: float = 0.03
+    rank_rtol: float = 1e-10
 
     def __post_init__(self):
-        if self.beta < 0 or min(self.eta, self.mu) <= 0:
-            raise ValueError('beta >= 0 and eta, mu > 0 are required')
+        if self.beta < 0 or self.ridge <= 0:
+            raise ValueError('beta >= 0 and function-space ridge > 0 are required')
+        if not 0 < self.rank_rtol < 1e-4:
+            raise ValueError('rank_rtol must lie in (0,1e-4)')
         if not 0 < self.rho_min < 1:
             raise ValueError('rho_min must lie in (0,1)')
         if self.calibration_loss not in ('brier', 'nll'):

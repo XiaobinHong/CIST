@@ -6,11 +6,12 @@ import subprocess
 import json
 
 parser = argparse.ArgumentParser()
-parser.add_argument('dataset', choices=('Movies', 'Arts'))
+parser.add_argument('dataset', choices=('Movies', 'Arts', 'Reddit-S'))
 parser.add_argument('gpu', type=int)
 args = parser.parse_args()
 root = Path('/data/CIST')
-log_path = root / 'logs' / f'{args.dataset}_graph_joint_v1.log'
+(root / 'logs').mkdir(exist_ok=True)
+log_path = root / 'logs' / f'{args.dataset}_function_space_v2.log'
 environment = dict(os.environ, CUBLAS_WORKSPACE_CONFIG=':4096:8')
 with log_path.open('a') as log:
     process = subprocess.Popen(['bash', 'scripts/run_dataset.sh', args.dataset, str(args.gpu)],

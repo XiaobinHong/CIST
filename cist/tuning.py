@@ -40,14 +40,14 @@ def tune(problem, split, spec, seed, output):
         folds = fit_outer(bands, lap, labels, split['train'], split['val'], meta['classes'], config, seed)
         final = fit_branches(bands, lap, labels, split['train'], split['val'], meta['classes'],
                              config, seed + 7001)
-        for beta, eta, mu in product(spec['beta'], spec['eta'], spec['mu']):
-            geometry = ResidualConfig(beta, eta, mu)
+        for beta, ridge in product(spec['beta'], spec['ridge']):
+            geometry = ResidualConfig(beta=beta, ridge=ridge)
             ob, op, _ = oof_components(folds, len(split['train']), meta['classes'], geometry)
             vb, vp, _ = components(final, solve_branches(final, geometry), split['val'])
             for loss, rho in product(spec['calibration_loss'], spec['rho_min']):
-                residual = ResidualConfig(beta, eta, mu, loss, rho)
-                alpha, info = fit_calibration(ob, op, labels[split['train']], residual)
-                score = metrics(mixture(vb, vp, alpha).cpu().numpy(), labels[split['val']])
+                residual = ResidualConfig(beta=beta, ridge=ridge, calibration_loss=loss, rho_min=rho)
+                weights, info = fit_calibration(ob, op, labels[split['train']], residual)
+                score = metrics(mixture(vb, vp, weights).cpu().numpy(), labels[split['val']])
                 trials.append({'network': asdict(config), 'residual': asdict(residual),
                                'validation': score, 'calibration': info,
                                'anchor_validation': metrics(vb.cpu().numpy(), labels[split['val']])})
@@ -56,7 +56,7 @@ def tune(problem, split, spec, seed, output):
              best=sorted(trials, key=lambda x: rank(x, spec['selection_metric']))[0])
         del folds, final
     best = min(trials, key=lambda x: rank(x, spec['selection_metric']))
-    result = {'dataset': meta['dataset'], 'model_version': 'CIST-graph-joint-v1',
+    result = {'dataset': meta['dataset'], 'model_version': 'CIST-function-space-v2',
               'development_split': 60, 'development_seed': seed, 'metadata': meta,
               'selection_metric': spec['selection_metric'],
               'selection_rule': 'validation accuracy, then Brier, then NLL' if spec['selection_metric'] == 'accuracy'

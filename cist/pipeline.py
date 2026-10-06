@@ -6,7 +6,7 @@ import numpy as np
 from sklearn.model_selection import StratifiedKFold
 import torch
 from .network import train_predictor, outputs
-from .residual import Moments, fit_residual, correction, symmetric
+from .residual import Moments, make_geometry, make_moments, fit_residual, correction
 from .calibration import project_simplex, mixture, fit_calibration, metrics
 
 
@@ -65,21 +65,10 @@ def fit_branches(bands, lap, labels, fit_ids, val_ids, classes, config, seed, fo
             del model
         # Compute the common label-free geometry once for the two directions.
         h = torch.cat(features, dim=1).double()
-        ids = torch.as_tensor(residual_ids, device=h.device)
-        gram = symmetric(h[ids].T @ h[ids] / len(ids))
-        graph = symmetric(h.T @ torch.sparse.mm(lap, h) / len(h))
-        k = features[0].shape[1]
+        geometry = make_geometry(h, lap, residual_ids)
         for target in range(2):
-            residual = torch.nn.functional.one_hot(torch.as_tensor(labels[residual_ids],
-                device=h.device), classes).double() - probabilities[target][ids].double()
-            residual -= residual.mean(1, keepdim=True)
-            cross = h[ids].T @ residual / len(ids)
-            order = torch.cat((torch.arange(k, 2 * k, device=h.device),
-                               torch.arange(k, device=h.device))) if target else None
-            moments = Moments(gram if order is None else gram[order][:, order],
-                              graph if order is None else graph[order][:, order],
-                              cross if order is None else cross[order],
-                              float(residual.square().sum() / (2 * len(ids))), k)
+            moments = make_moments(h, lap, residual_ids, labels, probabilities[target],
+                                   target=target, geometry=geometry)
             branches.append(Branch(target, half, probabilities[target], features[target],
                                    features[1 - target], moments, states[target], infos[target],
                                    base_ids, residual_ids))
@@ -99,8 +88,8 @@ def fit_outer(bands, lap, labels, train_ids, val_ids, classes, config, seed):
     return folds
 
 
-def solve_branches(branches, config, diagnostics=False):
-    return [fit_residual(branch.moments, config, compute_band_gains=diagnostics) for branch in branches]
+def solve_branches(branches, config):
+    return [fit_residual(branch.moments, config) for branch in branches]
 
 
 @torch.no_grad()
@@ -108,23 +97,31 @@ def components(branches, solutions, ids):
     if len(branches) != 4:
         raise ValueError('Expected four swapped half/direction branches')
     index = torch.as_tensor(ids, device=branches[0].base.device)
-    base = torch.stack([b.base[index].double() for b in branches]).mean(0)
-    delta = torch.stack([correction(b.reference, b.source, s, ids)
-                         for b, s in zip(branches, solutions)]).mean(0)
-    return base, project_simplex(base + delta), delta
+    direction_base, direction_delta = [], []
+    for target in range(2):
+        selected = [(b, s) for b, s in zip(branches, solutions) if b.target == target]
+        if len(selected) != 2:
+            raise ValueError('Expected two swapped halves per reference modality')
+        direction_base.append(torch.stack([b.base[index].double() for b, _ in selected]).mean(0))
+        direction_delta.append(torch.stack([correction(b.reference, b.source, s, ids)
+                                           for b, s in selected]).mean(0))
+    p = torch.stack(direction_base)
+    delta = torch.stack(direction_delta)
+    proposed = torch.stack([project_simplex(p[m] + delta[m]) for m in range(2)])
+    return p.mean(0), proposed, delta
 
 
 def oof_components(folds, train_count, classes, config):
     device = folds[0][2][0].base.device
     base = torch.empty(train_count, classes, dtype=torch.float64, device=device)
-    proposed = torch.empty_like(base)
-    delta = torch.empty_like(base)
+    proposed = torch.empty(2, train_count, classes, dtype=base.dtype, device=device)
+    delta = torch.empty_like(proposed)
     covered = np.zeros(train_count, dtype=bool)
     for positions, ids, branches in folds:
         if covered[positions].any():
             raise ValueError('Duplicate outer calibration nodes')
-        base[positions], proposed[positions], delta[positions] = components(
-            branches, solve_branches(branches, config), ids)
+        fb, fp, fd = components(branches, solve_branches(branches, config), ids)
+        base[positions], proposed[:, positions], delta[:, positions] = fb, fp, fd
         covered[positions] = True
     if not covered.all():
         raise ValueError('Missing outer calibration nodes')
@@ -141,9 +138,8 @@ def save_branches(directory, branches, solutions, prefix):
                     'reference_coefficient': solution.reference.cpu(),
                     'source_coefficient': solution.source.cpu(),
                     'reference_only_coefficient': solution.reference_only.cpu(),
-                    'conditioning': solution.conditioning.cpu(),
-                    'conditional_cross': solution.conditional_cross.cpu(),
-                    'conditional_gram': solution.conditional_gram.cpu()}, directory / f'{stem}.pt')
+                    'innovation_coefficient': solution.innovation.cpu(),
+                    'model_version': 'CIST-function-space-v2'}, directory / f'{stem}.pt')
         np.savez_compressed(directory / f'{stem}_ids.npz', base=branch.base_ids,
                             residual=branch.residual_ids)
         records.append({'target': branch.target, 'half': branch.half,
@@ -166,17 +162,17 @@ def evaluate_run(problem, split, network, residual_config, seed, run, provenance
     started = time.perf_counter()
     folds = fit_outer(bands, lap, labels, split['train'], split['val'], meta['classes'], network, seed)
     ob, op, od = oof_components(folds, len(split['train']), meta['classes'], residual_config)
-    alpha, calibration = fit_calibration(ob, op, labels[split['train']], residual_config)
+    weights, calibration = fit_calibration(ob, op, labels[split['train']], residual_config)
     final = fit_branches(bands, lap, labels, split['train'], split['val'], meta['classes'],
                          network, seed + 7001)
-    solutions = solve_branches(final, residual_config, diagnostics=True)
-    result = {**meta, **provenance, 'seed': seed, 'model_version': 'CIST-graph-joint-v1',
+    solutions = solve_branches(final, residual_config)
+    result = {**meta, **provenance, 'seed': seed, 'model_version': 'CIST-function-space-v2',
               'network': asdict(network), 'residual': asdict(residual_config),
-              'alpha': alpha, 'calibration': calibration,
+              'weights': weights, 'calibration': calibration,
               'train': len(split['train']), 'val': len(split['val']), 'test_nodes': len(split['test'])}
     for name in ('val', 'test'):
         base, proposed, delta = components(final, solutions, split[name])
-        probability = mixture(base, proposed, alpha).cpu().numpy()
+        probability = mixture(base, proposed, weights).cpu().numpy()
         result['validation' if name == 'val' else 'test'] = metrics(probability, labels[split[name]])
         result['anchor_validation' if name == 'val' else 'anchor_test'] = metrics(base.cpu().numpy(), labels[split[name]])
         np.savez_compressed(run / f'{name}_predictions.npz', ids=split[name], labels=labels[split[name]],
@@ -191,9 +187,9 @@ def evaluate_run(problem, split, network, residual_config, seed, run, provenance
         **{f'fit_{f}': np.setdiff1d(split['train'], ids) for f, (_, ids, _) in enumerate(folds)})
     np.savez_compressed(run / 'oof_predictions.npz', ids=split['train'], labels=labels[split['train']],
                         base=ob.cpu().numpy(), proposed=op.cpu().numpy(), delta=od.cpu().numpy(),
-                        probabilities=mixture(ob, op, alpha).cpu().numpy())
+                        probabilities=mixture(ob, op, weights).cpu().numpy())
     result['fit_seconds'] = time.perf_counter() - started
     write_json(run / 'metrics.json', result)
     emit('completed_run', run=str(run), test=result['test'], anchor=result['anchor_test'],
-         alpha=alpha, seconds=result['fit_seconds'])
+         weights=weights, seconds=result['fit_seconds'])
     return result

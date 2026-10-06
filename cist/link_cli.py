@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import torch
-from .config import NetworkConfig, ResidualConfig
+from .legacy_config_v1 import NetworkConfig, ResidualConfig
 from .data import file_hash
 from .link_data import load_link, prepare_link
 from .link_pipeline import evaluate_run
