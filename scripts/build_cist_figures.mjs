@@ -42,7 +42,7 @@ function mathify(value) {
 }
 function text(x,y,w,h,value,size=28,color=C.ink,bold=false,align='left',name='text',fontOverride=null) {
   value=mathify(value);
-  const usedFont=fontOverride || (/[\u2080-\u209f\u1d62ΓΠλβΔ†]/u.test(value)?mathFont:font);
+  const usedFont=fontOverride || (/[\u2080-\u209f\u1d62ΓΠλνβΔ†]/u.test(value)?mathFont:font);
   const s=slide.shapes.add({geometry:'textbox',name:`${name}-${++seq}`,position:{left:x,top:y,width:w,height:h},fill:'none',line:{fill:'none',width:0}});
   s.text=value;
   s.text.style={typeface:usedFont,fontSize:size,color,bold,alignment:align,verticalAlignment:'middle',wrap:'none',autoFit:'none',insets:{top:0,right:0,bottom:0,left:0}};
@@ -82,7 +82,7 @@ function graph(x,y,w,h,name='graph',values=null) {
 function bernsteinPlot(x,y,w,h,labels=true) {
   line([[x,y],[x,y+h],[x+w,y+h]],C.gray,1.6);
   [0,1,2].forEach(b=>{const points=[];for(let j=0;j<=60;j++){const t=j/60,v=b===0?(1-t)**2:b===1?2*t*(1-t):t*t;points.push([x+t*w,y+h-v*h]);}line(points,[C.low,C.mid,C.high][b],3.5);});
-  if(labels){text(x-10,y+h+8,40,28,'0',22,C.gray);text(x+w-15,y+h+8,40,28,'2',22,C.gray);text(x+w*.44,y+h+8,70,28,'λ',24,C.ink,false,'center');}
+  if(labels){text(x-10,y+h+8,40,28,'0',22,C.gray);text(x+w-15,y+h+8,40,28,'2',22,C.gray);text(x+w*.44,y+h+8,70,28,'ν',24,C.ink,false,'center');}
 }
 function bands(x,y,w,h,name) {
   const colors=[C.low,C.mid,C.high];
@@ -246,7 +246,7 @@ line([[xC+146,802],[xC+371,756]],C.high,3.4,false,true,'correction-band2');
 text(xC+32,831,colW-48,39,'Two bands may explain the same residual',24,C.gray,false,'center');
 text(xC+17,888,colW-31,70,'A joint solve accounts for overlap.\nA duplicate subspace adds zero gain.',26,C.ink);
 text(51,1014,1800,35,'Conceptual schematic. Curves follow the filter definitions; geometry illustrates the quadratic objective, not dataset measurements.',22,C.gray);
-slide.speakerNotes.textFrame.setText('Motivation is a conceptual schematic, not an empirical figure. Panel a uses exact responses F0=(1-lambda/2)^2, F1=2(lambda/2)(1-lambda/2), F2=(lambda/2)^2; frequency describes graph variation without imposing shared/private semantics. Panel b illustrates Q-orthogonal residualization and the condition E^T M R=0 for zero auxiliary task gain. Panel c depicts the structural full Gram E^T Q E, not measured correlation strengths. Off-diagonal blocks indicate possible coupling from overlapping frame windows and nonuniform label masks. A*=Gamma pseudoinverse E^T M R/n. The function-space nested projection identity gives Delta J=1/2||Z*_joint-Z*_reference||_Q^2. Duplicate auxiliary spans give zero gain. No empirical counts, performance metrics, or dataset values are invented.');
+slide.speakerNotes.textFrame.setText('Motivation is a conceptual schematic, not an empirical figure. Panel a uses exact responses F0=(1-nu/2)^2, F1=2(nu/2)(1-nu/2), F2=(nu/2)^2; nu denotes a spectral eigenvalue, while lambda denotes function-space ridge regularization. Frequency describes graph variation without imposing shared/private semantics. Panel b illustrates Q-orthogonal residualization and the condition E^T M R=0 for zero auxiliary task gain. Panel c depicts the structural full Gram E^T Q E, not measured correlation strengths. Off-diagonal blocks indicate possible coupling from overlapping frame windows and nonuniform label masks. A*=Gamma pseudoinverse E^T M R/n. The function-space nested projection identity gives Delta J=1/2||Z*_joint-Z*_reference||_Q^2. Duplicate auxiliary spans give zero gain. No empirical counts, performance metrics, or dataset values are invented.');
 
 function svg(page){
   let s=`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="100%" height="100%" fill="#fff"/>`;
