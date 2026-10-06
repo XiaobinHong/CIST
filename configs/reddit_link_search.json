@@ -1,0 +1,14 @@
+{
+  "shortlist": 2,
+  "network_candidates": [
+    {"width": 32, "hidden": 128, "dropout": 0.2, "loss": "cross_entropy", "batch_size": 512},
+    {"width": 32, "hidden": 128, "dropout": 0.4, "loss": "cross_entropy", "batch_size": 512},
+    {"width": 64, "hidden": 256, "dropout": 0.2, "loss": "cross_entropy", "batch_size": 512},
+    {"width": 64, "hidden": 256, "dropout": 0.4, "loss": "cross_entropy", "batch_size": 512}
+  ],
+  "beta": [0.0],
+  "eta": [0.005, 0.05, 0.5],
+  "mu": [0.005, 0.05, 0.5],
+  "calibration_loss": ["brier", "nll"],
+  "rho_min": [0.03, 0.1]
+}

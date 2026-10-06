@@ -1,0 +1,6 @@
+{
+  "selection_metric": "accuracy", "shortlist": 1,
+  "network_candidates": [{"epochs": 2, "patience": 2}],
+  "beta": [0.0, 0.1], "eta": [0.05], "mu": [0.05],
+  "calibration_loss": ["brier", "nll"], "rho_min": [0.03]
+}
