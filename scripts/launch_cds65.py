@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 p=argparse.ArgumentParser()
-p.add_argument('stage',choices=['scout'])
+p.add_argument('stage',choices=['scout', 'knn'])
 p.add_argument('--gpus',type=int,nargs='+',default=[2,3])
 a=p.parse_args()
 root=Path(__file__).resolve().parents[1]
