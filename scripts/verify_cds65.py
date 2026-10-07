@@ -11,7 +11,7 @@ from cist.calibration import metrics, fit_calibration
 from cist.config import ResidualConfig
 from cist.data import file_hash
 from cist.data import split_nodes
-from cist.semantic_graph import load_graph_problem
+from cist.semantic_graph import load_graph_problem,GraphSpec
 from cist.graph_refined import reload_final, source_hashes
 from cist.pipeline import write_json
 from cist.probability_calibration import apply_probability_calibration, fit_probability_calibration
@@ -21,6 +21,7 @@ p.add_argument('--minimum-accuracy',type=float,default=.65);p.add_argument('--de
 p.add_argument('--no-reload',action='store_true');a=p.parse_args();torch.set_num_threads(3)
 torch.backends.cuda.matmul.allow_tf32=False;torch.use_deterministic_algorithms(True)
 root=Path(a.root);frozen=root/'frozen.json';config=json.loads(frozen.read_text());sha=file_hash(frozen)
+if source_hashes()!=config['source_sha256']:raise ValueError('Current source differs from frozen source')
 expected={(s,r) for s in (71,72,73) for r in (11,22,33)};seen=set();audits=[]
 for path in sorted((root/'runs').glob('split*_seed*/metrics.json')):
     record=json.loads(path.read_text());run=path.parent
@@ -29,6 +30,8 @@ for path in sorted((root/'runs').glob('split*_seed*/metrics.json')):
     seen.add(pair)
     if record['frozen_sha256']!=sha or record['source_sha256']!=config['source_sha256']:
         raise ValueError('Frozen source/configuration changed')
+    if asdict(GraphSpec(**record['graph_metadata']['graph_spec']))!=config['graph']:
+        raise ValueError('Frozen graph specification changed')
     for key in ('spec','residual','diffusion','inner_folds'):
         if record[key]!=config[key]:raise ValueError(f'Frozen {key} changed')
     split=np.load(run/'split.npz');outer=np.load(run/'outer_folds.npz')
