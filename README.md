@@ -1,6 +1,6 @@
 # CIST
 
-Conditional Innovation in Spectral Multimodal Graphs. The current node-classification implementation is `CIST-function-space-v2`.
+Conditional Innovation in Spectral Multimodal Graphs. The manuscript implementation is `CIST-function-space-v2`; the CDs development variant is `CIST-semantic-boundary-v3`.
 
 CIST asks what the other modality can correct after a reference modality has used its own graph-spectral representation to repair prediction errors. Both text and image serve as the reference in separate branches.
 
@@ -82,6 +82,22 @@ python scripts/freeze_cds65.py --selected DEVELOPMENT_RUN/selected.json --root r
 python scripts/launch_cds65_frozen.py --root results/cds65_frozen
 python scripts/verify_cds65.py --root results/cds65_frozen --minimum-accuracy 0.65
 ```
+
+The shipped manifest reproduces the selected configuration with a new result
+directory. Place verified CDs inputs in `data/CDs` and run:
+
+```bash
+python scripts/reproduce_cds65.py --root results/cds65_reproduction --launch
+# After all nine runs complete:
+python scripts/verify_cds65.py --root results/cds65_reproduction --minimum-accuracy 0.65
+```
+
+The frozen CDs node evaluation reports **65.32 ± 0.44% Accuracy** and
+**67.62 ± 0.33% Macro-F1**. The three split means are 65.72%, 65.39% and 64.85%;
+the standard deviation is across these split means. Each split averages three
+model seeds. All 180 backbones and residual coefficients were audited; reloaded
+test probabilities matched exactly in all nine runs. The graph/features match
+the pinned Graph-MLLM release, and this is not a same-protocol Mario comparison.
 
 The verifier recomputes metrics, checks nested label partitions and analytic
 identities, refits OOF calibration, and reloads every final checkpoint. Data,
