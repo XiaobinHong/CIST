@@ -69,6 +69,18 @@ def read_raw(cache):
     return [np.load(Path(cache) / f'{name}_bands.npy').sum(1) for name in ('text', 'image')]
 
 
+@torch.no_grad()
+def pair_cosines(raw,pairs,device):
+    result=[]
+    for x in raw:
+        tensor=torch.nn.functional.normalize(torch.from_numpy(np.asarray(x)).to(device),dim=1)
+        values=[]
+        for part in np.array_split(pairs,max(1,len(pairs)//32768)):
+            values.append((tensor[part[:,0]]*tensor[part[:,1]]).sum(1).cpu().numpy())
+        result.append(np.concatenate(values))
+    return result
+
+
 @dataclass(frozen=True)
 class GraphSpec:
     text_mix: float = .25
@@ -108,7 +120,12 @@ def prepare_graph(spec, original_cache, search_root, output_root, device):
     semantic = knn_adjacency(ids, similarities, spec.k, spec.temperature)
     pairs = original_edges('data/CDs/nc_edges-nodeid.pt')
     cosine_name='edge_cosines_center.npz' if spec.center_metric else 'edge_cosines.npz'
-    cosines = np.load(root / 'metric_graph' / cosine_name)
+    cosine_path=root/'metric_graph'/cosine_name
+    if not cosine_path.exists():
+        cosine_path.parent.mkdir(parents=True,exist_ok=True)
+        text_cos,image_cos=pair_cosines(metric_raw,pairs,device)
+        np.savez_compressed(cosine_path,text=text_cos,image=image_cos)
+    cosines = np.load(cosine_path)
     sim = spec.original_text_mix*cosines['text']+(1-spec.original_text_mix)*cosines['image']
     original = adjacency_from_pairs(pairs, np.exp(np.clip(
         spec.original_temperature*(sim-.5),-25,25)), len(raw[0]))
