@@ -136,9 +136,10 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-root',default='results/function_space_v2')
     parser.add_argument('--report',default='reports/function_space_v2_verification.json')
+    parser.add_argument('--datasets', nargs='+', default=list(DATASETS))
     args=parser.parse_args()
     root=Path(args.output_root)
-    expected={(d,s,t) for d in DATASETS for s in SPLITS for t in SEEDS}
+    expected={(d,s,t) for d in args.datasets for s in SPLITS for t in SEEDS}
     found=set()
     records=[]
     grouped=defaultdict(list)
@@ -168,20 +169,20 @@ def main():
                         'calibration':calibration})
     if found!=expected:
         missing=[f'{d}/split{s}_seed{t}' for d,s,t in sorted(expected-found)]
-        raise ValueError(f'Full 27-run audit waits for completed metrics: missing {missing}')
+        raise ValueError(f'Full {len(expected)}-run audit waits for completed metrics: missing {missing}')
     result={'created_at_utc':datetime.now(timezone.utc).isoformat(),'model_version':VERSION,
             'completed_runs':len(records),'networks_per_run':16,'total_network_checkpoints':16*len(records),
             'module_ablation_runs':0,'core_source_hashes_equal_in_all_runs':True,
             'training_source_hashes':canonical_sources,
             'auxiliary_source_hash_variants':dict(auxiliary_sources),
             'auxiliary_source_variation_note':
-                'Only training, solver, calibration and inference sources define frozen model identity; report.py metadata formatting was synchronized after the first evaluation stage.',
+                'Core training, solver, calibration and inference sources are required to match; auxiliary source variants are recorded separately.',
             'datasets':{d:summarize_diagnostics(b) for d,b in grouped.items()},
             'solver_global':summarize_diagnostics([b for values in grouped.values() for b in values]),
             'calibration_global':{'maximum_convex_first_order_gap':max(r['calibration']['convex_first_order_gap'] for r in records),
                                   'maximum_record_difference':max(r['calibration']['maximum_record_difference'] for r in records),
                                   'all_saved_mixtures_feasible':True,'all_oof_losses_nonincreasing':True},
-            'checkpoint_reload_verification':{d:reload_audit(root,d) for d in DATASETS},'runs':records,
+            'checkpoint_reload_verification':{d:reload_audit(root,d) for d in args.datasets},'runs':records,
             'scope':'Saved-artifact audit; no model fitting or changes. Split, label-isolation and final metric audits are in cist.report.summarize.'}
     write_json(args.report,result)
     print(json.dumps({'event':'function_space_artifact_audit_verified','runs':len(records),

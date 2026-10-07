@@ -13,7 +13,7 @@ from .tuning import tune
 def main():
     parser = argparse.ArgumentParser(description='CIST full function-space multimodal graph pipeline')
     parser.add_argument('stage', choices=('prepare', 'tune', 'evaluate', 'summarize', 'predict'))
-    parser.add_argument('--dataset', choices=('Movies', 'Arts', 'Reddit-S', 'Reddit-M'))
+    parser.add_argument('--dataset', choices=('Movies', 'Arts', 'CDs', 'Reddit-S', 'Reddit-M'))
     parser.add_argument('--data-root', default='data')
     parser.add_argument('--cache-root', default='cache/bernstein-v1')
     parser.add_argument('--output-root', default='results/function_space_v2')

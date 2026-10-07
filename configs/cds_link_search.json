@@ -1,0 +1,15 @@
+{
+  "shortlist": 2,
+  "network_candidates": [
+    {"width": 32, "hidden": 128, "dropout": 0.2, "loss": "cross_entropy", "lr": 0.001, "batch_size": 512},
+    {"width": 32, "hidden": 128, "dropout": 0.4, "loss": "cross_entropy", "lr": 0.001, "batch_size": 512},
+    {"width": 64, "hidden": 256, "dropout": 0.2, "loss": "cross_entropy", "lr": 0.001, "batch_size": 512},
+    {"width": 64, "hidden": 256, "dropout": 0.4, "loss": "cross_entropy", "lr": 0.001, "batch_size": 512},
+    {"width": 64, "hidden": 256, "dropout": 0.4, "loss": "cross_entropy", "lr": 0.0005, "batch_size": 512},
+    {"width": 64, "hidden": 256, "dropout": 0.4, "loss": "brier", "lr": 0.001, "batch_size": 512}
+  ],
+  "beta": [0.0],
+  "ridge": [0.001, 0.01, 0.1, 1.0],
+  "calibration_loss": ["brier", "nll"],
+  "rho_min": [0.03, 0.1]
+}

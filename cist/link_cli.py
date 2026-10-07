@@ -1,10 +1,10 @@
-"""Command-line pipeline for Reddit link prediction."""
+"""Command-line pipeline for complete function-space multimodal link prediction."""
 import argparse
 import json
 from pathlib import Path
 import shutil
 import torch
-from .legacy_config_v1 import NetworkConfig, ResidualConfig
+from .config import NetworkConfig, ResidualConfig
 from .data import file_hash
 from .link_data import load_link, prepare_link
 from .link_pipeline import evaluate_run
@@ -13,13 +13,13 @@ from .pipeline import emit, write_json
 
 
 def main():
-    parser = argparse.ArgumentParser(description='CIST Reddit link prediction')
+    parser = argparse.ArgumentParser(description='CIST function-space link prediction')
     parser.add_argument('stage', choices=('prepare', 'tune', 'evaluate', 'summarize'))
-    parser.add_argument('--dataset', choices=('Reddit-S', 'Reddit-M'))
-    parser.add_argument('--data-root', default='data_sources/magb')
-    parser.add_argument('--cache-root', default='cache/reddit-link-v1')
-    parser.add_argument('--output-root', default='results/reddit_link_v1')
-    parser.add_argument('--search-config', default='configs/reddit_link_search.json')
+    parser.add_argument('--dataset', choices=('Movies', 'Arts', 'CDs', 'Reddit-S', 'Reddit-M'))
+    parser.add_argument('--data-root', default='data')
+    parser.add_argument('--cache-root', default='cache/link-function-space-v2')
+    parser.add_argument('--output-root', default='results/cds_link_function_space_v2')
+    parser.add_argument('--search-config', default='configs/cds_link_search.json')
     parser.add_argument('--split-seed', type=int, default=60)
     parser.add_argument('--seeds', nargs='+', type=int, default=[11, 22, 33])
     parser.add_argument('--device', default='cuda:0')

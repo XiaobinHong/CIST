@@ -6,7 +6,7 @@ import subprocess
 import json
 
 parser = argparse.ArgumentParser()
-parser.add_argument('dataset', choices=('Movies', 'Arts', 'Reddit-S'))
+parser.add_argument('dataset', choices=('Movies', 'Arts', 'CDs', 'Reddit-S'))
 parser.add_argument('gpu', type=int)
 args = parser.parse_args()
 root = Path('/data/CIST')

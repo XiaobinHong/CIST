@@ -37,7 +37,7 @@ python -m cist summarize
 python -m cist predict --dataset Movies --run-dir results/function_space_v2/runs/Movies/split61_seed11
 ```
 
-Use `--data-root`, `--cache-root`, `--output-root`, and `--device` to set locations. Movies/Arts load Graph-MLLM CLIP features from `data/DATASET`; Reddit-S loads MAGB RoBERTa text and CLIP image features from `data_sources/magb/Reddit-S`. `scripts/run_dataset.sh DATASET GPU` is configured for `/data/CIST` on the experiment server.
+Use `--data-root`, `--cache-root`, `--output-root`, and `--device` to set locations. Movies/Arts/CDs load Graph-MLLM CLIP features from `data/DATASET`; Reddit-S loads MAGB RoBERTa text and CLIP image features from `data_sources/magb/Reddit-S`. `scripts/run_dataset.sh DATASET GPU` is configured for `/data/CIST` on the experiment server.
 
 ## Evaluation
 
@@ -45,6 +45,21 @@ Development split 60 selects the complete-model configuration. The frozen evalua
 
 Complete runs store model states, coefficients, partitions, OOF and test probabilities, training histories, and numerical diagnostics. `summarize` recomputes metrics from saved predictions and verifies label partitions. A run is considered finished only after all artifacts and `metrics.json` have been written.
 
+## CDs node classification and link prediction
+
+The upstream Graph-MLLM dataset is named `CD`; its verified files are bound to `data/CDs`. The 36,272 nodes, 844,878 unique undirected edges and 15 classes match Mario's reported statistics. File checksums and node order are verified against a pinned public release with `scripts/verify_cds_data.py`. This does not establish identity with Mario's unpublished task partitions or learned features.
+
+On the experiment server, durable launchers run development selection and nine frozen evaluations per task:
+
+```bash
+python scripts/launch_cds.py node --gpus 0 2 3
+python scripts/launch_cds.py link --gpus 1
+```
+
+The full v2 link extension uses unordered endpoint descriptors from all three graph spectral windows, the common function-space residual solver, both reference directions, and OOF joint convex fusion. Its edge sample geometry uses `beta=0`; graph information enters the node filters. All 6,000 sampled positive targets are removed from the context graph before filtering, including training and outer calibration targets. Training/validation/test have 3,000/2,000/1,000 positive pairs plus equal numbers of globally distinct true nonedges. See [LINK_MODEL.md](LINK_MODEL.md).
+
+Node configurations are selected by validation accuracy, then Brier and NLL. Link configurations are selected by validation ROC-AUC, then AP and NLL. Split 60 is reserved for development; splits 61–63 and seeds 11/22/33 form the frozen evaluation. Model states, predictions and numerical audits stay in `results/cds_node_function_space_v2/` and `results/cds_link_function_space_v2/`, excluded from Git. The link launcher reuses an existing frozen selection when resuming.
+
 ## Previous implementation
 
-The Git tag `backup-graph-joint-v1-20261006` preserves the coordinate-regularized node model before the redesign. The server source snapshot is separate from the data directory. Existing Reddit link experiments remain on the explicit v1 solver/configuration (`legacy_residual_v1.py`, `legacy_config_v1.py`); their results do not evaluate the v2 node model. `python -m cist.link_cli` runs this previous link implementation.
+The Git tag `backup-graph-joint-v1-20261006` preserves the coordinate-regularized node model before the redesign. The original v1 link source is available in commit `d1df293` and the local/server link backups created on 2026-10-07. Existing Reddit v1 link results retain their original version identity; they are not measurements of the current `python -m cist.link_cli` v2 implementation.

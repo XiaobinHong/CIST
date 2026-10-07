@@ -1,14 +1,21 @@
-"""Edge-disjoint Reddit link splits and pair-specific spectral filtering."""
+"""Target-masked multimodal link splits and label-free spectral context.
+
+All sampled train, validation and test positive target pairs are excluded from
+the propagation graph.  Thus neither an outer calibration target nor a test
+target is directly observable as an edge in its spectral representation.
+"""
 from pathlib import Path
 import json
 import numpy as np
 import scipy.sparse as sp
 import torch
-from .data import load_reddit, normalized_laplacian, spectral_windows
+from .data import FILES, REDDIT_FILES, file_hash, load_reddit, normalized_laplacian, spectral_windows
 from .pipeline import write_json
 
 
 def nonedges(nodes, full_edges, count, rng):
+    if count > nodes * (nodes - 1) // 2 - len(full_edges):
+        raise ValueError('Requested more true nonedges than available')
     observed = set(map(tuple, full_edges))
     chosen = set()
     while len(chosen) < count:
@@ -24,14 +31,14 @@ def nonedges(nodes, full_edges, count, rng):
 
 
 def edge_split(edges, nodes, seed):
-    if len(edges) < 6000:
-        raise ValueError('At least 6000 unique positive edges required')
+    if len(edges) <= 6000:
+        raise ValueError('More than 6000 unique positive edges required for graph context')
     rng = np.random.default_rng(seed)
     order = rng.permutation(len(edges))
     test_positive = edges[order[:1000]]
     val_positive = edges[order[1000:3000]]
-    train_graph = edges[order[3000:]]
-    train_positive = train_graph[rng.choice(len(train_graph), 3000, replace=False)]
+    train_positive = edges[order[3000:6000]]
+    train_graph = edges[order[6000:]]
     negatives = nonedges(nodes, edges, 6000, rng)
     rng.shuffle(negatives)
 
@@ -51,10 +58,12 @@ def edge_split(edges, nodes, seed):
 def assert_split(split, full_edges):
     visible = set(map(tuple, split['graph_edges']))
     full = set(map(tuple, full_edges))
-    heldout = set(map(tuple, np.concatenate((split['val'][split['val'][:, 2] == 1, :2],
-                                            split['test'][split['test'][:, 2] == 1, :2]))))
-    if visible & heldout or len(heldout) != 3000:
-        raise ValueError('Held-out positive edge leaked into propagation graph')
+    targets = set(map(tuple, np.concatenate([split[name][split[name][:, 2] == 1, :2]
+                                            for name in ('train', 'val', 'test')])))
+    if visible & targets:
+        raise ValueError('Supervised positive target leaked into propagation graph')
+    if not visible <= full or visible | targets != full:
+        raise ValueError('Context graph and positive targets must partition full edges')
     sampled = []
     for name in ('train', 'val', 'test'):
         records = split[name]
@@ -64,8 +73,8 @@ def assert_split(split, full_edges):
         negative = set(map(tuple, records[records[:, 2] == 0, :2]))
         if not positive <= full or negative & full:
             raise ValueError('Incorrect edge labels or false negatives')
-        if name == 'train' and not positive <= visible:
-            raise ValueError('Training positives absent from propagation graph')
+        if positive & visible:
+            raise ValueError('A target positive appears in propagation graph')
         sampled.extend(map(tuple, records[:, :2]))
     if len(sampled) != len(set(sampled)):
         raise ValueError('Pair reused across splits')
@@ -116,12 +125,33 @@ def hard_test_pairs(split, full_edges, nodes, seed):
     return records[rng.permutation(len(records))], stats
 
 
+def load_link_raw(data_root, dataset):
+    """Read MAGB Reddit or matched Graph-MLLM CLIP features (including CDs)."""
+    if dataset in REDDIT_FILES:
+        return load_reddit(data_root, dataset)
+    folder = Path(data_root) / dataset
+    paths = [folder / name for name in FILES]
+    sha = {path.name: file_hash(path) for path in paths}
+    text, image, labels, edges = [torch.load(path, map_location='cpu', weights_only=True)
+                                  for path in paths]
+    text, image = np.asarray(text), np.asarray(image)
+    labels, edges = np.asarray(labels), np.asarray(edges, dtype=np.int64)
+    if text.shape != image.shape or text.ndim != 2 or len(labels) != len(text):
+        raise ValueError('Feature rows disagree with graph nodes')
+    if not np.isfinite(text).all() or not np.isfinite(image).all():
+        raise ValueError('Nonfinite multimodal features')
+    if edges.ndim != 2 or edges.shape[1] != 2 or edges.min() < 0 or edges.max() >= len(labels):
+        raise ValueError('Invalid full graph edges')
+    edges = np.unique(np.sort(edges[edges[:, 0] != edges[:, 1]], axis=1), axis=0)
+    return text, image, labels, edges, sha, str(folder.resolve())
+
+
 def prepare_link(data_root, cache_root, dataset, seed):
-    text, image, labels, edges, sha, path = load_reddit(data_root, dataset)
+    text, image, labels, edges, sha, path = load_link_raw(data_root, dataset)
     root = Path(cache_root) / dataset / f'split{seed}'
     if (root / 'metadata.json').exists():
         record = json.loads((root / 'metadata.json').read_text())
-        if record['raw_sha256'] != sha or record['seed'] != seed:
+        if record['raw_sha256'] != sha or record['seed'] != seed or record.get('cache_version') != 2:
             raise ValueError('Link cache does not match raw inputs')
         return record
     root.mkdir(parents=True, exist_ok=True)
@@ -133,11 +163,14 @@ def prepare_link(data_root, cache_root, dataset, seed):
         np.save(root / f'{name}_bands.npy', spectral_windows(x, lap))
     np.savez_compressed(root / 'split.npz', **split)
     sp.save_npz(root / 'laplacian.npz', lap)
-    record = {'dataset': dataset, 'seed': seed, 'nodes': len(labels), 'full_edges': len(edges),
+    record = {'cache_version': 2, 'dataset': dataset, 'seed': seed, 'nodes': len(labels), 'full_edges': len(edges),
               'propagation_edges': len(split['graph_edges']), 'classes': 2,
               'raw_dim': text.shape[1], 'raw_sha256': sha, 'data_path': path,
-              'split_protocol': '1000 test positive, 2000 validation positive, 3000 sampled train positive; equal distinct true nonedges',
-              'spectral_graph': 'training edges only; held-out positive edges excluded before normalization'}
+              'split_protocol': '3000 train positive + 3000 negative; 2000 val positive + 2000 negative; 1000 test positive + 1000 negative; globally distinct unordered pairs',
+              'spectral_graph': 'context edges only: all 6000 sampled supervised positives excluded before normalization',
+              'count_convention': '3000/2000/1000 refer to POSITIVE target pairs; balanced negatives double the record counts',
+              'residual_geometry': 'identity edge-sample geometry (beta=0); graph structure acts through node spectral inputs',
+              'feature_family': 'MAGB RoBERTa text / CLIP image' if dataset in REDDIT_FILES else 'Graph-MLLM matched CLIP text/image'}
     write_json(root / 'metadata.json', record)
     return record
 

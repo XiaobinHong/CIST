@@ -69,4 +69,6 @@ Validation nodes govern backbone early stopping and complete-model selection. Te
 
 ## Scope
 
-The method is supervised multimodal node classification with complete inputs. This round evaluates Movies, Arts and Reddit-S without module ablations. Previous link experiments and historical node estimators retain their version identities.
+The node method is supervised multimodal classification with complete inputs, evaluated on Movies, Arts, Reddit-S and CDs without module ablations. Historical node estimators and Reddit v1 link experiments retain their version identities.
+
+The current link extension applies the same conditional function-space estimator to binary edge examples. Unordered endpoint differences and products use all three context-graph spectral windows. Its residual sample geometry has beta=0, so graph structure acts through the node features without an assumed line graph. All sampled positive targets, including supervised training pairs, are removed before spectral filtering. The unlabeled train/validation/test pair descriptors form the fixed transductive function-regularization domain; their held-out labels never enter residual fitting. See [LINK_MODEL.md](LINK_MODEL.md) for the full task and metric conventions.
