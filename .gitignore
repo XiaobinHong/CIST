@@ -5,6 +5,7 @@ data_sources/
 cache/
 results/
 logs/
+/autoresearch/
 .arts_deps/
 *.egg-info/
 
