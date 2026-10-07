@@ -10,9 +10,11 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from cist.calibration import metrics, fit_calibration
 from cist.config import ResidualConfig
 from cist.data import file_hash
+from cist.data import split_nodes
 from cist.semantic_graph import load_graph_problem
 from cist.graph_refined import reload_final, source_hashes
 from cist.pipeline import write_json
+from cist.probability_calibration import apply_probability_calibration, fit_probability_calibration
 
 p=argparse.ArgumentParser();p.add_argument('--root',required=True)
 p.add_argument('--minimum-accuracy',type=float,default=.65);p.add_argument('--device',default='cuda:2')
@@ -30,6 +32,12 @@ for path in sorted((root/'runs').glob('split*_seed*/metrics.json')):
     for key in ('spec','residual','diffusion','inner_folds'):
         if record[key]!=config[key]:raise ValueError(f'Frozen {key} changed')
     split=np.load(run/'split.npz');outer=np.load(run/'outer_folds.npz')
+    raw_labels=np.load(Path(record['graph_cache'])/'labels.npy')
+    expected_split=split_nodes(raw_labels,pair[0])
+    for name in ('train','val','test'):
+        if not np.array_equal(split[name],expected_split[name]):raise ValueError('Frozen split differs')
+    if file_hash(Path(record['graph_cache'])/'laplacian.npz')!=record['graph_metadata']['graph_sha256']:
+        raise ValueError('Graph cache changed')
     train=split['train'];covered=[];networks=0
     for i in range(3):
         fit,cal=outer[f'fit_{i}'],outer[f'cal_{i}'];covered.extend(cal)
@@ -61,15 +69,23 @@ for path in sorted((root/'runs').glob('split*_seed*/metrics.json')):
     for name in ('val','test'):
         saved=np.load(run/f'{name}_predictions.npz')
         if not np.array_equal(saved['ids'],split[name]):raise ValueError('Prediction IDs differ')
+        if not np.array_equal(saved['labels'],raw_labels[saved['ids']]):raise ValueError('Saved labels differ')
         recomputed=metrics(saved['probabilities'],saved['labels'])
         result=record['validation' if name=='val' else 'test']
         if max(abs(recomputed[k]-result[k]) for k in result)>1e-12:raise ValueError('Metrics differ')
         w=np.asarray(record['weights']);mixed=(1-w.sum())*saved['base']+np.einsum('i,inc->nc',w,saved['proposed'])
-        if np.max(np.abs(mixed-saved['probabilities']))>1e-12:raise ValueError('Joint mixture differs')
+        calibrated=apply_probability_calibration(mixed,record.get('postcalibration'))
+        if np.max(np.abs(calibrated-saved['probabilities']))>1e-12:raise ValueError('Joint mixture differs')
     saved=np.load(run/'oof_predictions.npz')
     weights,cal=fit_calibration(torch.from_numpy(saved['base']),torch.from_numpy(saved['proposed']),
                               saved['labels'],ResidualConfig(**config['residual']))
     if np.max(np.abs(np.array(weights)-record['weights']))>1e-10:raise ValueError('OOF calibration differs')
+    post=fit_probability_calibration(saved['probabilities'],saved['labels'],
+                                     config['diffusion'].get('postcalibration_ridge'))
+    if post is not None:
+        if abs(post['inverse_temperature']-record['postcalibration']['inverse_temperature'])>1e-10 or np.max(
+            np.abs(np.array(post['class_bias'])-record['postcalibration']['class_bias']))>1e-10:
+            raise ValueError('OOF probability calibration differs')
     reload_error=None
     if not a.no_reload:
         problem=load_graph_problem(record['graph_cache'],a.device)

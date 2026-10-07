@@ -78,6 +78,7 @@ class GraphSpec:
     original_temperature: float = 20.
     original_mix: float = .5
     self_loop: float = .1
+    center_metric: bool = False
 
 
 def prepare_graph(spec, original_cache, search_root, output_root, device):
@@ -85,7 +86,8 @@ def prepare_graph(spec, original_cache, search_root, output_root, device):
     from .data import spectral_windows, file_hash
     spec_dict = asdict(spec)
     source = json.loads((Path(original_cache) / 'metadata.json').read_text())
-    key = hashlib.sha256(json.dumps({'graph':spec_dict, 'source':source['sha256']},
+    key_graph={k:v for k,v in spec_dict.items() if k!='center_metric' or v}
+    key = hashlib.sha256(json.dumps({'graph':key_graph, 'source':source['sha256']},
                                    sort_keys=True).encode()).hexdigest()[:16]
     cache = Path(output_root) / key
     if (cache / 'metadata.json').exists():
@@ -93,17 +95,20 @@ def prepare_graph(spec, original_cache, search_root, output_root, device):
     cache.mkdir(parents=True, exist_ok=True)
     raw = read_raw(original_cache)
     root = Path(search_root)
-    neighbors_path = root / 'knn' / f'neighbors_mix{spec.text_mix:g}.npz'
+    metric_raw=[x-x.mean(0,keepdims=True) for x in raw] if spec.center_metric else raw
+    neighbor_folder='knn_center' if spec.center_metric else 'knn'
+    neighbors_path = root / neighbor_folder / f'neighbors_mix{spec.text_mix:g}.npz'
     if neighbors_path.exists():
         neighbors = np.load(neighbors_path)
         if neighbors['ids'].shape[1] < spec.k:
             raise ValueError('Neighbor cache has insufficient k')
         ids, similarities = neighbors['ids'], neighbors['similarities']
     else:
-        ids, similarities = paired_knn(*raw, spec.text_mix, max(100, spec.k), device)
+        ids, similarities = paired_knn(*metric_raw, spec.text_mix, max(100, spec.k), device)
     semantic = knn_adjacency(ids, similarities, spec.k, spec.temperature)
     pairs = original_edges('data/CDs/nc_edges-nodeid.pt')
-    cosines = np.load(root / 'metric_graph' / 'edge_cosines.npz')
+    cosine_name='edge_cosines_center.npz' if spec.center_metric else 'edge_cosines.npz'
+    cosines = np.load(root / 'metric_graph' / cosine_name)
     sim = spec.original_text_mix*cosines['text']+(1-spec.original_text_mix)*cosines['image']
     original = adjacency_from_pairs(pairs, np.exp(np.clip(
         spec.original_temperature*(sim-.5),-25,25)), len(raw[0]))

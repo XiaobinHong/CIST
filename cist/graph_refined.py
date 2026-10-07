@@ -8,6 +8,7 @@ labels always belong to the current fit pool, excluding outer calibration nodes.
 from dataclasses import dataclass, asdict
 from pathlib import Path
 import json
+import hashlib
 import numpy as np
 import scipy.sparse as sp
 from sklearn.model_selection import StratifiedKFold
@@ -17,15 +18,22 @@ from .residual import make_geometry, make_moments, fit_residual, correction
 from .calibration import project_simplex, fit_calibration, mixture, metrics
 from .pipeline import write_json, emit
 from .data import file_hash
+from .probability_calibration import fit_probability_calibration, apply_probability_calibration
+from scipy.special import logsumexp
 
 
 VERSION = 'CIST-semantic-boundary-v3'
 SOURCE_FILES = ('cist/cds65_model.py','cist/graph_refined.py','cist/semantic_graph.py',
-                'cist/residual.py','cist/calibration.py','cist/data.py','scripts/full_cds65.py')
+                'cist/residual.py','cist/calibration.py','cist/data.py','scripts/full_cds65.py',
+                'cist/probability_calibration.py','cist/network.py')
 
 
 def source_hashes():
-    return {name:file_hash(Path(__file__).resolve().parents[1]/name) for name in SOURCE_FILES}
+    # Normalize text line endings so the frozen source survives a Git checkout
+    # on Windows or Linux while retaining identical Python source semantics.
+    root=Path(__file__).resolve().parents[1]
+    return {name:hashlib.sha256((root/name).read_bytes().replace(b'\r\n',b'\n')).hexdigest()
+            for name in SOURCE_FILES}
 
 
 @dataclass(frozen=True)
@@ -33,6 +41,9 @@ class DiffusionSpec:
     alpha: float = .95
     steps: int = 20
     normalization: str = 'random-walk'
+    proposal_mode: str = 'modal'
+    postcalibration_ridge: float | None = None
+    log_anchor_mix: float = 0.
 
 
 def propagate(probability, prop, degree, labels, fit_ids, config):
@@ -91,20 +102,45 @@ def fit_group(inputs, lap, labels, pool, val, classes, spec, seed, directory,
 @torch.no_grad()
 def candidates(branches,residual,prop,degree,labels,pool,diffusion):
     device=branches[0]['joint'].device
+    key=(residual.beta,residual.ridge,residual.rank_rtol,diffusion.proposal_mode,
+         diffusion.alpha,diffusion.steps,diffusion.normalization)
+    cached=branches[0].setdefault('_candidate_cache',{})
+    if key in cached:
+        initial,refined,diagnostics=cached[key]
+        return log_pool(initial,refined,diagnostics,diffusion.log_anchor_mix,device)
     anchor=torch.stack([b['joint'].double() for b in branches]).mean(0)
     direction=[];diagnostics=[]
     for target in range(2):
         probabilities=[]
         for b in branches:
             solution=fit_residual(b['moments'][target],residual)
-            delta=correction(b['raw'][target],b['raw'][1-target],solution)
-            probabilities.append(project_simplex(b['modal'][target].double()+delta))
+            if diffusion.proposal_mode=='joint-innovation':
+                h=torch.cat((b['raw'][target],b['raw'][1-target]),dim=1).double()
+                delta=h@solution.innovation
+                delta-=delta.mean(1,keepdim=True)
+                probabilities.append(project_simplex(b['joint'].double()+delta))
+            elif diffusion.proposal_mode=='modal':
+                delta=correction(b['raw'][target],b['raw'][1-target],solution)
+                probabilities.append(project_simplex(b['modal'][target].double()+delta))
+            else:raise ValueError('Unknown conditional proposal convention')
             diagnostics.append({'inner':b['inner'],'target':target,**solution.diagnostics})
         direction.append(torch.stack(probabilities).mean(0))
     # All three supervised candidates use exactly the current fit-pool boundary.
-    refined=[torch.from_numpy(propagate(x.cpu().numpy(),prop,degree,labels,pool,diffusion)).to(device)
-             for x in [anchor,*direction]]
-    return refined[0],torch.stack(refined[1:]),diagnostics
+    initial=[x.cpu().numpy() for x in [anchor,*direction]]
+    refined=[propagate(x,prop,degree,labels,pool,diffusion) for x in initial]
+    cached[key]=(initial,refined,diagnostics)
+    return log_pool(initial,refined,diagnostics,diffusion.log_anchor_mix,device)
+
+
+def log_pool(initial,refined,diagnostics,power,device):
+    if power<0:raise ValueError('Raw log-evidence power must be nonnegative')
+    result=[]
+    for raw,smooth in zip(initial,refined):
+        if power:
+            scores=np.log(np.clip(smooth,1e-8,1))+power*np.log(np.clip(raw,1e-8,1))
+            smooth=np.exp(scores-logsumexp(scores,axis=1,keepdims=True))
+        result.append(torch.from_numpy(smooth).to(device))
+    return result[0],torch.stack(result[1:]),diagnostics
 
 
 def assemble_oof(groups,train,classes,residual,prop,degree,labels,diffusion):
@@ -163,9 +199,12 @@ def select_complete(problem,split,spec,seed,run,graph_cache,residuals,diffusions
             weights,cal=fit_calibration(ob,oq,labels[split['train']],residual)
             fb,fq,diag=candidates(final,residual,prop,degree,labels,split['train'],diffusion)
             p=mixture(fb,fq,weights)
-            val=metrics(p[split['val']].cpu().numpy(),labels[split['val']])
+            post=fit_probability_calibration(mixture(ob,oq,weights).cpu().numpy(),labels[split['train']],
+                                              diffusion.postcalibration_ridge)
+            probabilities=apply_probability_calibration(p.cpu().numpy(),post)
+            val=metrics(probabilities[split['val']],labels[split['val']])
             trial={'residual':asdict(residual),'diffusion':asdict(diffusion),'weights':weights,
-                   'calibration':cal,'validation':val,'test_labels_read':False}
+                   'calibration':cal,'postcalibration':post,'validation':val,'test_labels_read':False}
             trials.append(trial);write_json(run/'trials.json',trials)
             emit('complete_validation',**trial)
     best=min(trials,key=lambda r:(-r['validation']['accuracy'],r['validation']['nll']))
@@ -191,9 +230,12 @@ def frozen_run(problem,split,spec,residual,diffusion,seed,split_seed,run,graph_c
     weights,cal=fit_calibration(ob,oq,labels[split['train']],residual)
     fb,fq,diagnostics=candidates(final,residual,prop,degree,labels,split['train'],diffusion)
     probability=mixture(fb,fq,weights).cpu().numpy()
+    post=fit_probability_calibration(mixture(ob,oq,weights).cpu().numpy(),labels[split['train']],
+                                    diffusion.postcalibration_ridge)
+    uncalibrated=probability.copy();probability=apply_probability_calibration(probability,post)
     record={'model_version':VERSION,'spec':asdict(spec),'residual':asdict(residual),
         'diffusion':asdict(diffusion),'seed':seed,'split_seed':split_seed,'inner_folds':inner_folds,
-        'weights':weights,'calibration':cal,'graph_cache':str(graph_cache),
+        'weights':weights,'calibration':cal,'postcalibration':post,'graph_cache':str(graph_cache),
         'graph_metadata':problem[3],'frozen_sha256':frozen_sha256,'diagnostics':diagnostics,
         'source_sha256':source_hashes()}
     for name in ('val','test'):
@@ -201,7 +243,8 @@ def frozen_run(problem,split,spec,residual,diffusion,seed,split_seed,run,graph_c
         record['validation' if name=='val' else 'test']=metrics(probability[ids],labels[ids])
         record[f'anchor_{name}']=metrics(fb[ids].cpu().numpy(),labels[ids])
         np.savez_compressed(run/f'{name}_predictions.npz',ids=ids,labels=labels[ids],
-            probabilities=probability[ids],base=fb[ids].cpu().numpy(),proposed=fq[:,ids].cpu().numpy())
+            probabilities=probability[ids],uncalibrated=uncalibrated[ids],
+            base=fb[ids].cpu().numpy(),proposed=fq[:,ids].cpu().numpy())
     np.savez_compressed(run/'oof_predictions.npz',ids=split['train'],labels=labels[split['train']],
         base=ob.cpu().numpy(),proposed=oq.cpu().numpy(),
         probabilities=mixture(ob,oq,weights).cpu().numpy())
@@ -226,12 +269,20 @@ def reload_final(problem,run):
         coeff=torch.load(path.with_name(f'inner{inner}_residual.pt'),map_location=inputs[0].device,weights_only=True)
         for target in range(2):
             s=coeff['directions'][target]
-            delta=raw[target].double()@s['reference']+raw[1-target].double()@s['source']
+            if record['diffusion'].get('proposal_mode','modal')=='joint-innovation':
+                delta=torch.cat([raw[target],raw[1-target]],1).double()@s['innovation']
+                base=j
+            else:
+                delta=raw[target].double()@s['reference']+raw[1-target].double()@s['source']
+                base=m[target]
             delta-=delta.mean(1,keepdim=True)
-            directions[target].append(project_simplex(m[target].double()+delta))
+            directions[target].append(project_simplex(base.double()+delta))
         del model
     cache=Path(record['graph_cache']);prop=sp.load_npz(cache/'propagation.npz');degree=np.load(cache/'degree.npy')
     initial=[torch.stack(joints).mean(0),*[torch.stack(p).mean(0) for p in directions]]
-    refined=[torch.from_numpy(propagate(x.cpu().numpy(),prop,degree,labels,split['train'],
-                                       DiffusionSpec(**record['diffusion']))).to(inputs[0].device) for x in initial]
-    return mixture(refined[0],torch.stack(refined[1:]),record['weights']).cpu().numpy()
+    spec=DiffusionSpec(**record['diffusion'])
+    initial=[x.cpu().numpy() for x in initial]
+    refined=[propagate(x,prop,degree,labels,split['train'],spec) for x in initial]
+    base,proposed,_=log_pool(initial,refined,[],spec.log_anchor_mix,inputs[0].device)
+    probability=mixture(base,proposed,record['weights']).cpu().numpy()
+    return apply_probability_calibration(probability,record.get('postcalibration'))

@@ -9,7 +9,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from cist.cds65_model import BackboneSpec
 from cist.config import ResidualConfig
 from cist.semantic_graph import GraphSpec, prepare_graph, load_graph_problem
-from cist.graph_refined import DiffusionSpec, select_complete, frozen_run
+from cist.graph_refined import DiffusionSpec, select_complete, frozen_run, source_hashes
 from cist.data import split_nodes, file_hash
 
 p=argparse.ArgumentParser();p.add_argument('--device',default='cuda:3')
@@ -29,6 +29,8 @@ if a.frozen_file:
     frozen=json.loads(Path(a.frozen_file).read_text())
     if asdict(graph)!=frozen['graph'] or asdict(spec)!=frozen['spec']:
         raise ValueError('Frozen specification differs')
+    if source_hashes()!=frozen['source_sha256'] or a.inner_folds!=frozen['inner_folds']:
+        raise ValueError('Frozen source or inner-fold count differs')
     frozen_run(problem,split,spec,ResidualConfig(**frozen['residual']),
         DiffusionSpec(**frozen['diffusion']),a.seed,a.split,a.run,cache,a.inner_folds,
         file_hash(a.frozen_file))
