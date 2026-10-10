@@ -1,0 +1,39 @@
+{
+  "model_version": "CIST-conditional-innovation-v4",
+  "dataset": "CDs",
+  "network": {
+    "width": 256,
+    "hidden": 512,
+    "dropout": 0.2,
+    "loss": "cross_entropy",
+    "lr": 0.001,
+    "weight_decay": 0.0001,
+    "batch_size": 512,
+    "epochs": 60,
+    "patience": 10
+  },
+  "residual": {
+    "beta": 1.0,
+    "ridge": 0.1,
+    "calibration_loss": "brier",
+    "rho_min": 0.03,
+    "rank_rtol": 1e-10
+  },
+  "adapter": {
+    "hidden": 128,
+    "width": 64,
+    "lr": 0.003,
+    "epochs": 30,
+    "eval_every": 5,
+    "weight_decay": 0.0001
+  },
+  "data_sha256": {
+    "cliptext_feat.pt": "073fb91604c4c97850136aa8ceafe086e8d641a786fbd20c80e7c9376f56c19a",
+    "clipimage_feat.pt": "0f55ee177e83896039bc9e5e6cc200fdca91efe3e138c2f55c100904136e3b3a",
+    "labels-w-missing.pt": "dbb179ca5c2e62c49b2cbf37f991005a352c2d003b0f86c017054772f60e6b97",
+    "nc_edges-nodeid.pt": "cebafae29916554bf5bf5caf933552ecf24279c3bc3803d489ca157bf7cf58bb"
+  },
+  "development_split": 60,
+  "development_seed": 11,
+  "selection_rule": "validation accuracy, then Brier, then NLL"
+}

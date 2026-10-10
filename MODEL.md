@@ -1,74 +1,100 @@
-# CIST function-space formulation
+# CIST v4 model and supervision
 
-Version: `CIST-function-space-v2`. The canonical manuscript method is `manuscript/cvpr2026/method_graph.tex`; proofs are in `appendix_unified_theory.tex`.
+CIST-conditional-innovation-v4 uses two mirrored directions. Let m denote the
+reference modality and s the auxiliary source modality.
 
-## Task and graph representation
+## Representations and frozen references
 
-The same undirected graph and complete text/image features are available at prediction time. Labels are separated into training, validation, and test nodes. A modality is a reference only within one correction branch; CIST uses both directions.
+Normalize the input feature rows and form three degree-2 Bernstein windows of
+the normalized graph Laplacian L: F0=I−L+L²/4, F1=L−L²/2, F2=L²/4.
+Their sum is I. A modality-specific linear projection shared across the three
+windows gives H_m. An LN/MLP classifier produces P_m^0. Train these networks
+before fitting innovations, then freeze both the features and probabilities.
 
-Let L=I−D^(−1/2)AD^(−1/2), with deduplicated symmetric adjacency and self-loops. For each modality:
+## Conditional innovation learning
 
-```
-F0 = (I−L/2)^2
-F1 = 2(L/2)(I−L/2)
-F2 = (L/2)^2
-Hm = concatenate(F0 Xm Wm, F1 Xm Wm, F2 Xm Wm)
-p_m = softmax(MLP(LayerNorm(Hm)))
-```
+The trainable source adapter is
 
-Wm is learned with the predictor and shared across bands. Width=256 and hidden=512 in the full experiments. The residual model reads the raw Hm. The windows sum to identity but are overlapping, nonorthogonal operators. Their energy is between 3/8 and 1 times the input energy. Frequency means variation across graph nodes.
+    S_theta = Linear_out(GELU(Linear_hidden(LayerNorm(H_s)))).
 
-## Conditional function value
+It receives only H_s. The hidden width is 128; the output width is 32 or 64.
+The reference input H_m conditions the analytic projection, not the adapter.
 
-For a residual-fitting set I (n nodes), mask M and reference prediction p_m, define R=Y−p_m on I and zero elsewhere. Let T=Hm, S=Hs and Z be an N×C correction in col[T,S]. Fit
+For support nodes I, with selection mask M_I and n=|I|, use
 
-```
-J(Z) = ||M^(1/2)(R−Z)||²/(2n)
-     + beta tr(Zᵀ L Z)/(2N) + ridge ||Z||²/(2N)
-Q = M/n + (beta L + ridge I)/N
-```
+    Q = M_I/n + (beta L + lambda I_N)/N.
 
-`ridge` is λ>0. This is a penalty on Z, not on its feature coefficients. The unique joint function Z_joint and reference-only function Z_ref yield innovation Z_innov=Z_joint−Z_ref. Projection uses the same Q geometry. In exact arithmetic,
+Here I_N is the N×N identity. Q is applied by sparse matrix multiplication and
+masking; it is never materialized densely. Lambda regularizes the correction
+function over all nodes, not its coordinate coefficients.
 
-```
-Pi_T^Q = T (Tᵀ Q T)^† Tᵀ Q
-E = (I−Pi_T^Q) S
-Gamma = Eᵀ Q E
-A = Gamma^† Eᵀ M R/n
-Z_joint = Z_ref + E A
-J(Z_ref)−J(Z_joint) = ||Z_innov||_Q²/2 >= 0
-```
+Let B be a fixed numerically independent basis of H_m. Define
 
-The correction functions, rather than arbitrary coefficients, are unique. Duplicating coordinates or an invertible coordinate change preserves their exact spaces and objective values. All off-diagonal frequency blocks are retained. Residualization can mix graph-frequency responses; a conditional innovation provided by one band is not claimed to remain supported only in that band.
+    C       = (B' Q B)^(-1) B' Q S_theta
+    E       = S_theta − B C
+    A_ref   = (B' Q B)^(-1) B_I' (Y_I − P_m^0[I]) / n
+    A_innov = (E' Q E)^(-1) E_I' (Y_I − P_m^0[I]) / n
+    Z_ref   = B A_ref
+    Z_innov = E A_innov.
 
-## Numerical solve
+Q-orthogonality gives B' Q E=0. The original residual target Y−P is used in both
+fits. The full score is P_m^0+Z_ref+Z_innov; fitting improvement in this regularized
+support objective does not guarantee better query or test predictions.
 
-`residual.py` computes full-label-free feature covariance HᵀH/N for H=[Ht,Hi] in float64. Its retained eigenspace defines B with (HB)ᵀ(HB)/N=I. The restricted SPD system is
+For a disjoint query subset J, compute Brier loss on
+`simplex(P_m^0[J]+Z_ref[J]+Z_innov[J])`. Backpropagation through the projection
+and Cholesky solve updates only the adapter. Alternate two complementary
+support/query partitions for 30 updates. Every 5 updates, refit coefficients on
+the entire residual-training pool and use validation Brier to select the adapter
+checkpoint. Refit final coefficients after selecting that checkpoint.
 
-```
-[Bᵀ(fit_gram + beta graph_gram)B + ridge I] a = Bᵀ cross
-coefficient = B a
-```
+Reference basis construction uses float64 eigenanalysis with relative covariance
+cutoff 1e-10. Innovation training uses a fixed-width full-column-rank solve, with
+invertible detached diagonal coordinate scaling. A normalized eigenvalue ratio
+at or below 1e-10 raises an error; no coefficient ridge or diagonal jitter is added.
+This fixed-rank convention avoids differentiation through changing pseudoinverse ranks.
 
-The covariance cutoff is `rank_rtol * largest_eigenvalue` (default1e−10). This only resolves numerical rank in the residual solver. It does not preprocess the backbone with PCA or reduce its learned features. Both reference directions are projected into the common retained joint span before their own rank revelation, preserving nesting of the numerical spaces. A projected reference function can consequently have small auxiliary coordinates after truncation. Discarded covariance trace, ranks, original and restricted normal-equation errors, Q-orthogonality and gain identity errors are recorded. Exact coordinate invariance is a property of the mathematical formulation; arbitrary ill-conditioned transformations need not preserve a finite numerical cutoff.
+## Nested supervision
 
-The eig geometry is cached for residual tuning and shared by both directions. No coefficient penalty or diagonal jitter is inserted. Sparse L multiplies features; no N×N dense eigendecomposition is needed.
+Three outer folds reserve calibration labels. Inside each fit pool, two swapped
+halves separate reference-network training labels from residual-pool labels.
+Only the residual pool is split into adapter support/query sets. For each outer
+fold, its calibration labels are excluded from reference training, residual
+fitting and adapter updates. Validation labels control early stopping and
+configuration selection. Test labels only enter final evaluation. All graph
+nodes and input features are available in this transductive setting.
 
-## Probability combination and label partitions
+After OOF calibration, repeat the two swapped halves on the complete training
+partition. A run contains 16 reference networks and 16 adapters: 12 branch pairs
+for outer folds and 4 for final prediction. Reference networks are trained or
+loaded once, then frozen. Caches have data/configuration/partition/seed identities.
 
-Each inner fit trains text/image predictors on one half and residual models on the other, then swaps the halves. For direction m, average its two p_m+Z_m functions and project the result onto the probability simplex to get q_m. Average the four original p_m predictions to get p0.
+## Five-candidate calibration and inference
 
-```
-p = (1−w_t−w_i)p0 + w_t q_t + w_i q_i
-w_t,w_i >= 0; w_t+w_i <= 1−rho
-```
+Average the two swapped halves' scores before projection. The candidates are:
 
-Three outer folds produce probabilities for training nodes without using their labels for the corresponding backbone or residual fit. Joint Brier combination uses the full 2×2 Gram of q_m−p0 and enumerates the triangle interior/edges. NLL uses constrained convex optimization with vertex/edge comparisons. The empirical no-increase comparison is for fixed OOF candidates and the selected calibration loss. It is not a guarantee for held-out accuracy, log loss under a Brier fit, or final refits.
+- The average base probability (anchor).
+- Text reference: simplex(P_t^0+Z_ref,t).
+- Text full: simplex(P_t^0+Z_ref,t+Z_innov,t).
+- Image reference: simplex(P_i^0+Z_ref,i).
+- Image full: simplex(P_i^0+Z_ref,i+Z_innov,i).
 
-Validation nodes govern backbone early stopping and complete-model selection. Test labels only evaluate frozen configurations. The graph and full node features enter transductive filters and function penalties. A final two-half fit creates four predictors, in addition to the twelve predictors for outer folds, for16 networks total. Saved inference reuses these states, analytic coefficients, and fitted weights.
+Simplex denotes Euclidean projection onto the probability simplex, not softmax.
+Fit global nonnegative weights summing to 1 on OOF Brier, with anchor weight at
+least rho_min. Enumerate every face of the four-dimensional constrained simplex
+and check its convex first-order gap. Weights are global, not node-wise gates.
 
-## Scope
+The final checkpoint stores reference-network states, adapter states, reference
+coefficients, conditional projection coefficients and innovation coefficients.
+Together with the frozen calibration weights, these suffice for prediction from
+spectral input features without labels or further fitting.
 
-The node method is supervised multimodal classification with complete inputs, evaluated on Movies, Arts, Reddit-S and CDs without module ablations. Historical node estimators and Reddit v1 link experiments retain their version identities.
+## Evidence boundaries
 
-The current link extension applies the same conditional function-space estimator to binary edge examples. Unordered endpoint differences and products use all three context-graph spectral windows. Its residual sample geometry has beta=0, so graph structure acts through the node features without an assumed line graph. All sampled positive targets, including supervised training pairs, are removed before spectral filtering. The unlabeled train/validation/test pair descriptors form the fixed transductive function-regularization domain; their held-out labels never enter residual fitting. See [LINK_MODEL.md](LINK_MODEL.md) for the full task and metric conventions.
+The shipped four dataset presets were selected on split 60 / seed 11. Frozen measured
+runs use splits 61–63 × seeds 11/22/33 with the original reference checkpoints to
+isolate changes to correction/calibration. The public entry point also supports
+training those reference networks from scratch. Reported paired gains alone do
+not isolate the adapter effect from the expanded candidate calibration; that
+requires separate ablations. Older v3/CDs and OpenMAG protocols are not mixed
+with these results.

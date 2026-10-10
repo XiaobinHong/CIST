@@ -1,0 +1,27 @@
+{
+  "version": "4.0.0",
+  "release_unit_tests_passed": 6,
+  "original_runs_reaudited": 36,
+  "original_checkpoints_reloaded": 576,
+  "original_candidate_reload_max_error": 1.2621848011207248e-14,
+  "all_original_training_source_snapshots_verified": true,
+  "packaging_and_from_scratch_validation": {
+    "installed_package": "4.0.0",
+    "presets": [
+      "Movies",
+      "CDs",
+      "Reddit-S",
+      "Arts"
+    ],
+    "fresh_training_reference_networks": 16,
+    "fresh_training_adapters": 16,
+    "retraining_probability_max_errors": {
+      "oof": 1.9077520704846584e-07,
+      "val": 3.288740757501074e-08,
+      "test": 3.1812752043780534e-08
+    },
+    "reference_network_parameter_max_error": 0.0,
+    "class_predictions_identical": true,
+    "note": "Retraining in float32 has small roundoff; original checkpoint reload errors are audited separately."
+  }
+}

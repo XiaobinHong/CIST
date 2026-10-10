@@ -7,11 +7,16 @@ results/
 logs/
 /autoresearch/
 .arts_deps/
+.codex-build/
+/runtime/
+build/
+dist/
 *.egg-info/
 
 # Local research materials and generated artifacts stay outside the code release.
 /archive/
 /legacy/
+/external/
 /manuscript/
 /references/
 /paper_reading/

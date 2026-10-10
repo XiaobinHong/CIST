@@ -1,13 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-dataset="$1"
-gpu="$2"
-cd /data/CIST
+cd "$(dirname "$0")/.."
 export CUBLAS_WORKSPACE_CONFIG=:4096:8
-python=/data/MMGraphConflict/.venv-motivation/bin/python
-"$python" -m cist prepare --dataset "$dataset"
-"$python" -m cist tune --dataset "$dataset" --device "cuda:$gpu" --seeds 11
-for split in 61 62 63; do
-    "$python" -m cist evaluate --dataset "$dataset" --device "cuda:$gpu" \
-        --split-seed "$split" --seeds 11 22 33
-done
+cist_python="${CIST_PYTHON:-python}"
+"$cist_python" -m cist evaluate --dataset "$1" --device "cuda:${2:-0}"

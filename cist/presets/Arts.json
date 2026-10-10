@@ -1,0 +1,39 @@
+{
+  "model_version": "CIST-conditional-innovation-v4",
+  "dataset": "Arts",
+  "network": {
+    "width": 256,
+    "hidden": 512,
+    "dropout": 0.4,
+    "loss": "brier",
+    "lr": 0.001,
+    "weight_decay": 0.0001,
+    "batch_size": 512,
+    "epochs": 60,
+    "patience": 10
+  },
+  "residual": {
+    "beta": 0.0,
+    "ridge": 0.001,
+    "calibration_loss": "brier",
+    "rho_min": 0.03,
+    "rank_rtol": 1e-10
+  },
+  "adapter": {
+    "hidden": 128,
+    "width": 32,
+    "lr": 0.003,
+    "epochs": 30,
+    "eval_every": 5,
+    "weight_decay": 0.0001
+  },
+  "data_sha256": {
+    "cliptext_feat.pt": "79eba5e5a0b2a39ea4fbd40142f395ff8b264cad82a2404dad5cf6f9a58269df",
+    "clipimage_feat.pt": "c50fc0934b70f9fd400e034c853557af4fd75a6c10fb0945321b9adb6837f699",
+    "labels-w-missing.pt": "fe2d2bbc625dacd71f3628bb409325070657e42be23f95f89ce4750fe1030605",
+    "nc_edges-nodeid.pt": "52b109f0ed9ea07f2cd1da84e048cde8d52de2861b9377d5a9faf14b3b32b8c3"
+  },
+  "development_split": 60,
+  "development_seed": 11,
+  "selection_rule": "validation accuracy, then Brier, then NLL"
+}

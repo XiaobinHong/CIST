@@ -1,113 +1,128 @@
 # CIST
 
-Conditional Innovation in Spectral Multimodal Graphs. The manuscript implementation is `CIST-function-space-v2`; the CDs development variant is `CIST-semantic-boundary-v3`.
+**Conditional Innovation in Spectral Multimodal Graphs — v4.0.0**
 
-CIST asks what the other modality can correct after a reference modality has used its own graph-spectral representation to repair prediction errors. Both text and image serve as the reference in separate branches.
+CIST learns what an auxiliary modality can correct after a reference modality has
+used its own graph-spectral representation. The current implementation is
+`CIST-conditional-innovation-v4`, for node classification on Movies, CDs,
+Reddit-S and Arts.
 
-## Model
+## Method
 
-- Three fixed, overlapping Bernstein graph windows expose smooth, intermediate, and contrasting responses. Each modality learns one linear map shared across the windows and a LayerNorm/GELU prediction head.
-- One masked residual objective penalizes the graph variation and magnitude of the **correction function**, without a coefficient ridge. A reference-only fit and the joint fit define a Q-orthogonal conditional innovation.
-- All frequency interactions remain in the joint system. Float64, a shared rank-revealing feature geometry, and Cholesky solves handle redundant coordinates. Numerical rank treatment is described in [MODEL.md](MODEL.md).
-- Two directional corrected probability candidates are projected to the simplex and combined jointly with the original prediction. Out-of-fold Brier or NLL fitting estimates two nonnegative weights with an anchor mass constraint.
-- Three outer folds and two swapped inner halves separate backbone, residual, and combination labels. Each complete evaluation trains 16 single-modality networks. Validation controls early stopping and configuration selection.
+1. Compute three fixed Bernstein graph-spectral windows for frozen text/image features.
+2. Pretrain separate spectral projections and classification heads, then freeze them.
+3. In each direction, a source-only `LayerNorm → Linear → GELU → Linear` adapter
+   learns auxiliary features. A differentiable Q-orthogonal projection removes
+   information in the reference space; an analytic readout fits the remaining innovation.
+4. Support labels fit the analytic coefficients. Brier loss on a separate query
+   subset backpropagates through the solve into the adapter. Outer calibration
+   labels are excluded from these training steps.
+5. Fit global convex OOF weights for five candidates: the base anchor, reference
+   and full corrections for text, and reference and full corrections for images.
 
-## Layout
+See [MODEL.md](MODEL.md) for equations, label roles and numerical conventions.
 
-```text
-cist/          data, representation, residual solver, calibration, training, inference
-configs/       validation search specifications
-scripts/       server launch, result export, maintenance tools
-tests/         solver invariance, label separation, calibration and saved inference
+## Installation and data
+
+Python >=3.10, PyTorch >=2.4, NumPy, SciPy and scikit-learn:
+
+```bash
+pip install -e .
+# Only for loading the MAGB Reddit graph:
+pip install -e '.[reddit]'
 ```
 
-The Git repository contains source and configuration files. Datasets, checkpoints, predictions, logs, caches, manuscripts, and local research materials are excluded. The local manuscript lives in `manuscript/cvpr2026/`; editable figures live in `figures/`.
+Movies, CDs and Arts use matched Graph-MLLM CLIP features in `data/DATASET/`:
+`cliptext_feat.pt`, `clipimage_feat.pt`, `labels-w-missing.pt`,
+`nc_edges-nodeid.pt`. Reddit-S uses MAGB data in `data_sources/magb/Reddit-S/`:
+`RedditSGraph.pt`, `TextFeature/RedditS_roberta_base_100_mean.npy`, and
+`ImageFeature/RedditS_openai_clip-vit-large-patch14.npy`.
+Input fingerprints are checked against the packaged [frozen presets](cist/presets).
+Datasets and trained weights are not distributed in this repository.
 
-## Environment
+## Train and evaluate
 
-Python >=3.10 with PyTorch, NumPy, SciPy, and scikit-learn. MAGB Reddit graph loading additionally requires DGL. See `pyproject.toml` for the core dependencies. The experiment server uses Python 3.11, PyTorch 2.4.0/CUDA12.1 and Tesla V100 GPUs.
+The default entry point is v4. It can train reference networks from scratch and
+then freeze them; no legacy source, result directory or checkpoint is required.
 
 ```bash
 export CUBLAS_WORKSPACE_CONFIG=:4096:8
 python -m unittest discover -s tests -v
 python -m cist prepare --dataset Movies
-python -m cist tune --dataset Movies --seeds 11 --device cuda:0
-python -m cist evaluate --dataset Movies --split-seed 61 --seeds 11 22 33 --device cuda:0
+python -m cist evaluate --dataset Movies --device cuda:0
+python -m cist evaluate --dataset CDs --device cuda:1
+python -m cist evaluate --dataset Reddit-S --device cuda:2
+python -m cist evaluate --dataset Arts --device cuda:3
 python -m cist summarize
-python -m cist predict --dataset Movies --run-dir results/function_space_v2/runs/Movies/split61_seed11
 ```
 
-Use `--data-root`, `--cache-root`, `--output-root`, and `--device` to set locations. Movies/Arts/CDs load Graph-MLLM CLIP features from `data/DATASET`; Reddit-S loads MAGB RoBERTa text and CLIP image features from `data_sources/magb/Reddit-S`. `scripts/run_dataset.sh DATASET GPU` is configured for `/data/CIST` on the experiment server.
+Each evaluate command uses its shipped frozen configuration and runs
+splits 61, 62, 63 × seeds 11, 22, 33. For one run, add
+`--split-seed 61 --seeds 11`. Reference caches are keyed by data, network
+configuration, partitions and seeds. `--reference-mode reuse --reference-dir DIR`
+explicitly reuses saved references for one split/seed and fails if they are missing.
 
-## Evaluation
+Set `--data-root`, `--cache-root`, `--reference-root` and `--output-root` as needed.
+Use a new output root for a new experiment; existing completed runs are checked
+for configuration/data identity before being skipped.
 
-Development split 60 selects the complete-model configuration. The frozen evaluation uses generated 60/20/20 node partitions with split seeds 61, 62, 63 and model seeds 11, 22, 33. Results are averaged across the three split means. The six backbone candidates enter screening; the best two enter a 120-candidate residual/probability search. Accuracy is the selection metric, with Brier and NLL tie-breaks. Test labels do not enter selection. This study runs the complete model without module ablations.
-
-Complete runs store model states, coefficients, partitions, OOF and test probabilities, training histories, and numerical diagnostics. `summarize` recomputes metrics from saved predictions and verifies label partitions. A run is considered finished only after all artifacts and `metrics.json` have been written.
-
-## CDs node classification and link prediction
-
-The upstream Graph-MLLM dataset is named `CD`; its verified files are bound to `data/CDs`. The 36,272 nodes, 844,878 unique undirected edges and 15 classes match Mario's reported statistics. File checksums and node order are verified against a pinned public release with `scripts/verify_cds_data.py`. This does not establish identity with Mario's unpublished task partitions or learned features.
-
-On the experiment server, durable launchers run development selection and nine frozen evaluations per task:
+To repeat the declared adapter search (development split60, seed11, validation only):
 
 ```bash
-python scripts/launch_cds.py node --gpus 0 2 3
-python scripts/launch_cds.py link --gpus 1
+python -m cist tune --dataset Movies --output-root results/development_v4
+python -m cist evaluate --dataset Movies --output-root results/development_v4 \
+  --config results/development_v4/tuning/Movies/selected.json
 ```
 
-The full v2 link extension uses unordered endpoint descriptors from all three graph spectral windows, the common function-space residual solver, both reference directions, and OOF joint convex fusion. Its edge sample geometry uses `beta=0`; graph information enters the node filters. All 6,000 sampled positive targets are removed from the context graph before filtering, including training and outer calibration targets. Training/validation/test have 3,000/2,000/1,000 positive pairs plus equal numbers of globally distinct true nonedges. See [LINK_MODEL.md](LINK_MODEL.md).
+The search varies adapter width 32/64 and learning rate 0.001/0.003, with 30
+updates. It retains the reference-network and function-regularization settings
+in the dataset preset. Selection uses validation accuracy, then Brier, then NLL.
 
-Node configurations are selected by validation accuracy, then Brier and NLL. Link configurations are selected by validation ROC-AUC, then AP and NLL. Split 60 is reserved for development; splits 61–63 and seeds 11/22/33 form the frozen evaluation. Model states, predictions and numerical audits stay in `results/cds_node_function_space_v2/` and `results/cds_link_function_space_v2/`, excluded from Git. The link launcher reuses an existing frozen selection when resuming.
-
-## CDs semantic-graph development variant
-
-`CIST-semantic-boundary-v3` is a separate node-classification development variant.
-It retains learned text/image spectral projections, both conditional function
-fits and OOF joint calibration. It adds a feature-defined symmetric graph,
-five inner folds, a joint anchor, training-label boundary propagation, and
-optional OOF probability calibration. `joint-innovation` proposals add only
-the Q-orthogonal conditional increment to the joint anchor. Their raw and
-propagated predictions can be combined with a log-opinion pool. This variant
-does not replace the measured v2 link model.
-
-All graph weights and neighbors use input features. Each outer calibration
-fold is excluded from backbone fitting, residual fitting and label boundaries.
-Development scripts score split60 validation only; a frozen source/configuration
-manifest precedes the splits71–73 × seeds11/22/33 acceptance matrix.
+## Prediction and verification
 
 ```bash
-export CUBLAS_WORKSPACE_CONFIG=:4096:8
-python scripts/freeze_cds65.py --selected DEVELOPMENT_RUN/selected.json --root results/cds65_frozen
-python scripts/launch_cds65_frozen.py --root results/cds65_frozen
-python scripts/verify_cds65.py --root results/cds65_frozen --minimum-accuracy 0.65
+python -m cist predict --dataset Movies \
+  --run-dir results/conditional_innovation_v4/runs/Movies/split61_seed11
+python -m cist audit --dataset Movies \
+  --run-dir results/conditional_innovation_v4/runs/Movies/split61_seed11
 ```
 
-The shipped manifest reproduces the selected configuration with a new result
-directory. Place verified CDs inputs in `data/CDs` and run:
+Prediction loads the saved final reference networks, adapters and analytic
+coefficients. It does not refit with labels. The audit replays all 16 branch
+checkpoints, recomputes probabilities and metrics, verifies support/query/OOF
+label separation, refits calibration, and verifies the archived training source.
+The source snapshot used by an experiment remains immutable across releases.
 
-```bash
-python scripts/reproduce_cds65.py --root results/cds65_reproduction --launch
-# After all nine runs complete:
-python scripts/verify_cds65.py --root results/cds65_reproduction --minimum-accuracy 0.65
-```
+## Measured results
 
-The frozen CDs node evaluation reports **65.32 ± 0.44% Accuracy** and
-**67.62 ± 0.33% Macro-F1**. The three split means are 65.72%, 65.39% and 64.85%;
-the standard deviation is across these split means. Each split averages three
-model seeds. All 180 backbones and residual coefficients were audited; reloaded
-test probabilities matched exactly in all nine runs. The graph/features match
-the pinned Graph-MLLM release, and this is not a same-protocol Mario comparison.
+Mean ± sample SD across three split means; each split averages three model seeds.
 
-The verifier recomputes metrics, checks nested label partitions and analytic
-identities, refits OOF calibration, and reloads every final checkpoint. Data,
-development records, frozen predictions and checkpoints remain excluded from
-Git. The acceptance script requires all nine completed runs; development scores
-are not reported as held-out performance. Graph preparation reuses label-free
-neighbor/cosine caches when present and computes them from features otherwise.
-Prepare the original CDs feature cache with `python -m cist prepare --dataset CDs`
-before running the semantic-graph scripts.
+| Dataset | Accuracy (%) | Macro-F1 (%) | Brier ↓ | NLL ↓ |
+|---|---:|---:|---:|---:|
+| Movies | 55.26 ± 0.93 | 41.63 ± 0.82 | 0.5993 ± 0.0057 | 1.3618 ± 0.0137 |
+| CDs | 59.60 ± 0.26 | 61.58 ± 0.27 | 0.5496 ± 0.0015 | 1.2296 ± 0.0042 |
+| Reddit-S | 96.26 ± 0.21 | 91.57 ± 0.38 | 0.0735 ± 0.0024 | 0.1951 ± 0.0046 |
+| Arts | 91.28 ± 0.18 | 92.08 ± 0.13 | 0.1366 ± 0.0030 | 0.3044 ± 0.0047 |
 
-## Previous implementation
+These 36 runs reused the exact frozen v2 reference networks for a paired
+comparison. New adapters, conditional fits and calibration weights were trained.
+They do not measure training time from scratch. Accuracy gains over v2 range
+from 0.12 to 0.52 percentage points; Movies NLL slightly worsens.
+[Full comparison and protocol](benchmarks/conditional_innovation_v4/RESULTS.md),
+[per-run values](benchmarks/conditional_innovation_v4/all_runs.csv),
+[summary](benchmarks/conditional_innovation_v4/summary.json), and
+[audit summary](benchmarks/conditional_innovation_v4/audit_summary.json), and
+[release validation](benchmarks/conditional_innovation_v4/release_validation.json) are included.
 
-The Git tag `backup-graph-joint-v1-20261006` preserves the coordinate-regularized node model before the redesign. The original v1 link source is available in commit `d1df293` and the local/server link backups created on 2026-10-07. Existing Reddit v1 link results retain their original version identity; they are not measurements of the current `python -m cist.link_cli` v2 implementation.
+## Repository scope and history
+
+`cist/` contains the v4 implementation and four packaged presets; `tests/` covers
+its mathematical and release contracts; `scripts/` contains optional launchers;
+`benchmarks/` holds lightweight measured evidence. Data, caches, model weights,
+logs, manuscripts and local working archives are excluded from Git.
+
+Legacy v1/v2, CDs semantic-boundary-v3, link-prediction and OpenMAG code have been
+removed from the active tree. The earlier committed release remains at
+[`archive/pre-v4-cleanup-20261010`](https://github.com/XiaobinHong/CIST/tree/archive/pre-v4-cleanup-20261010).
+Local/server working-source backups and prior experiment records are retained
+under `archive/pre_v4_cleanup_20261010/`. This release does not update the older manuscript.

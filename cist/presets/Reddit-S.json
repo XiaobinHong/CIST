@@ -1,0 +1,38 @@
+{
+  "model_version": "CIST-conditional-innovation-v4",
+  "dataset": "Reddit-S",
+  "network": {
+    "width": 256,
+    "hidden": 512,
+    "dropout": 0.4,
+    "loss": "cross_entropy",
+    "lr": 0.0005,
+    "weight_decay": 0.0001,
+    "batch_size": 512,
+    "epochs": 60,
+    "patience": 10
+  },
+  "residual": {
+    "beta": 1.0,
+    "ridge": 0.01,
+    "calibration_loss": "brier",
+    "rho_min": 0.03,
+    "rank_rtol": 1e-10
+  },
+  "adapter": {
+    "hidden": 128,
+    "width": 64,
+    "lr": 0.003,
+    "epochs": 30,
+    "eval_every": 5,
+    "weight_decay": 0.0001
+  },
+  "data_sha256": {
+    "RedditSGraph.pt": "06af9e010df31f5a6537afa5c96f5cbdb9687b5722c1a1acc80d094bd216309b",
+    "TextFeature/RedditS_roberta_base_100_mean.npy": "da41d78a8b65902ee902295949da437228d7b6d6de303a748f6c324072d65abd",
+    "ImageFeature/RedditS_openai_clip-vit-large-patch14.npy": "936191dcf3c06e367674cfedd2e80fd87e3120485a9f45acb8ff48e7b3bad58b"
+  },
+  "development_split": 60,
+  "development_seed": 11,
+  "selection_rule": "validation accuracy, then Brier, then NLL"
+}

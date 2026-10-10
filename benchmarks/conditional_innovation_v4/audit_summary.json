@@ -1,0 +1,11 @@
+{
+  "passed": true,
+  "checkpoints": 576,
+  "max_candidate_reload_error": 1.2621848011207248e-14,
+  "max_paired_anchor_error": 0.0,
+  "max_normal_equation_error": 1.4367918867990333e-15,
+  "max_orthogonality_error": 9.098864509180655e-17,
+  "max_gain_identity_error": 1.3877787807814457e-16,
+  "min_innovation_eigenvalue_ratio": 0.0017770194776782168,
+  "min_adapter_displacement": 2.4217813984218477
+}

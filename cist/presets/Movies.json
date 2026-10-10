@@ -1,0 +1,39 @@
+{
+  "model_version": "CIST-conditional-innovation-v4",
+  "dataset": "Movies",
+  "network": {
+    "width": 256,
+    "hidden": 512,
+    "dropout": 0.2,
+    "loss": "cross_entropy",
+    "lr": 0.001,
+    "weight_decay": 0.0001,
+    "batch_size": 512,
+    "epochs": 60,
+    "patience": 10
+  },
+  "residual": {
+    "beta": 1.0,
+    "ridge": 0.001,
+    "calibration_loss": "brier",
+    "rho_min": 0.03,
+    "rank_rtol": 1e-10
+  },
+  "adapter": {
+    "hidden": 128,
+    "width": 64,
+    "lr": 0.003,
+    "epochs": 30,
+    "eval_every": 5,
+    "weight_decay": 0.0001
+  },
+  "data_sha256": {
+    "cliptext_feat.pt": "b7d4e9a1629292e6763bbc33a415fe3dff12d6f3809f022761be7f92bc2205bb",
+    "clipimage_feat.pt": "0fec0613c2bfa6b96eba3df614e465d6cb575ceda76af51e3ac4cdba6b7560f7",
+    "labels-w-missing.pt": "749f27089523881ca1cde2d779edd8c71777a11d71d14e0cb18fdc7d2d63381f",
+    "nc_edges-nodeid.pt": "54e03d4e71c21de03671324d5855c4e322762e2a7c88826eb0c19a481ff303b8"
+  },
+  "development_split": 60,
+  "development_seed": 11,
+  "selection_rule": "validation accuracy, then Brier, then NLL"
+}
